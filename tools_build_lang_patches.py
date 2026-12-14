@@ -355,7 +355,10 @@ def build_ffpatch(rom_path: str, lang: str):
                 ops.append((0, cur_bin_off, of, sz))
             cur_bin_off = align32(cur_bin_off + fsize)
 
-    new_pc_idx = bytes(new_idx_top + new_idx_bottom)
+    new_pc_idx = bytearray(new_idx_top + new_idx_bottom)
+    while len(new_pc_idx) % 4 != 0:
+        new_pc_idx.append(0)
+    new_pc_idx = bytes(new_pc_idx)
     z_idx = zlib.compress(new_pc_idx, level=9)
 
     out_path = os.path.join(DIST_TRANS_DIR, f"ffta2_{lang}.ffpatch")
