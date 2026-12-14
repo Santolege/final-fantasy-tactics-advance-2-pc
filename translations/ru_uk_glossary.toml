@@ -1,0 +1,42 @@
+# Final Fantasy Tactics Advance 2 PC — Russian & Ukrainian Localization Pack
+# Live UI Language Switching: Press F7 in-game (English / Русский / Українська)
+
+[meta]
+languages = ["en", "ru", "uk"]
+default = "ru"
+
+[ui_main]
+new_game_ru = "Новая игра"
+new_game_uk = "Нова гра"
+continue_ru = "Продолжить"
+continue_uk = "Продовжити"
+attack_ru = "Атака"
+attack_uk = "Атака"
+action_ru = "Действие"
+action_uk = "Дія"
+move_ru = "Движение"
+move_uk = "Рух"
+wait_ru = "Ждать"
+wait_uk = "Чекати"
+status_ru = "Статус"
+status_uk = "Статус"
+items_ru = "Предметы"
+items_uk = "Предмети"
+party_ru = "Отряд"
+party_uk = "Загін"
+clan_ru = "Клан"
+clan_uk = "Клан"
+quests_ru = "Задания"
+quests_uk = "Завдання"
+bazaar_ru = "Базар"
+bazaar_uk = "Базар"
+shop_ru = "Магазин"
+shop_uk = "Крамниця"
+law_ru = "Закон"
+law_uk = "Закон"
+save_ru = "Сохранить"
+save_uk = "Зберегти"
+load_ru = "Загрузить"
+load_uk = "Завантажити"
+options_ru = "Настройки"
+options_uk = "Налаштування"

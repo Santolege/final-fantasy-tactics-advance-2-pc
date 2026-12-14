@@ -1,0 +1,10 @@
+# Custom Action Replay DS Cheats for Final Fantasy Tactics Advance 2 PC (US - A6FE)
+# Add your own Action Replay DS codes below! They will appear automatically in the F5 Cheats Menu.
+# Format:
+#   [Cheat Name]
+#   enabled = false
+#   XXXXXXXX YYYYYYYY
+
+[Custom: 99,999 Gil (Starter Boost)]
+enabled = false
+0212D6FC 0001869F

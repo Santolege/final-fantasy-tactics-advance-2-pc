@@ -1,0 +1,20 @@
+# Build outputs, local distribution & copyrighted ROM/BIOS dumps
+build/
+dist/
+engine/
+tools_ref/
+saves/
+bios/
+*.nds
+*.sav
+*.rom
+*.bak
+*.log
+*.jsonl
+*.ndshp
+ffta2_lang.cfg
+translations/strings_en.json
+translations/strings_ru.json
+translations/strings_uk.json
+__pycache__/
+*.pyc

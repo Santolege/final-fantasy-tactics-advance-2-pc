@@ -1,0 +1,11 @@
+#pragma once
+#include <cstdio>
+#include <iostream>
+#include <streambuf>
+namespace std {
+template <class CharT>
+class __stdoutbuf : public basic_streambuf<CharT> {
+public:
+    FILE* __file_ = nullptr;
+};
+}

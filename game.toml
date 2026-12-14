@@ -1,0 +1,53 @@
+[game]
+name = "Final Fantasy Tactics Advance 2 PC"
+id = "ffta2-pc"
+region = "US"
+version = "1.0.0"
+rom = "Final Fantasy Tactics A2 - Grimoire of the Rift (US).nds"
+rom_size = 134217728
+sha1 = "7ec7646c527be6af87e3c7ab0ed454f952842001"
+sha256 = "3b5d469aae5d351de31a89cf2bf592c98cb5b68cb4efc30b34426a119fee2372"
+
+[cartridge]
+save_type = "eeprom"
+save_size = 65536
+
+[display]
+screen_layout = "stacked"
+adaptive_widescreen = "none"
+adaptive_capability = "none"
+
+[system]
+startup_mode = "automatic"
+
+[build]
+renderer = "OPENGL"
+
+[[build.banks]]
+name = "ffta2_arm9_main"
+cpu = "arm9"
+role = "main"
+image = "arm9"
+shards = 8
+priority = 10
+
+[[build.banks]]
+name = "ffta2_arm7_main"
+cpu = "arm7"
+role = "main"
+image = "arm7"
+shards = 2
+priority = 20
+
+[launcher]
+profile = "ffta2-pc"
+mod_prefix = "ffta2"
+boxart = "assets/logo.png"
+renderer = "compute"
+hd_rendering = true
+internal_resolution = 4
+texture_upscale = 4
+antialiasing = 4
+screen_layout = 1
+pip_swap = true
+online = false
