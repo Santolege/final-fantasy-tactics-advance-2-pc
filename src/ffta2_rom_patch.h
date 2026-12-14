@@ -14,4 +14,8 @@ void save_language_code(const std::string& base_dir, const std::string& code);
 // Original ROM file on disk is never modified.
 bool apply_rom_language_patch(std::vector<uint8_t>& rom, const std::string& base_dir);
 
+// Hot-swap the active in-memory cartridge & in-RAM pc.idx to a new language ("en", "ru", "uk")
+// on the fly without restarting the game!
+bool hot_swap_rom_language(const std::string& base_dir, const std::string& code);
+
 } // namespace ffta2

@@ -323,25 +323,37 @@ void hd_maybe_render_title_logo(SDL_Renderer* renderer,
     px_rgb(top_pixels, top_w, 128, 125, r, g, b);
     if (g < 110 || g < r + 20) return;
 
-    // 2. Smooth feathered horizontal band centered over the original logo seam
-    //    (top_rect bottom 18% + bot_rect top 38%), leaving menu buttons below completely clear.
-    const float band_top = top_rect.y + top_rect.h * 0.80f;
-    const float band_bot = bot_rect.y + bot_rect.h * 0.40f;
-    const float band_h = band_bot - band_top;
+    // 2. Opaque core band (alpha=255) over the exact original logo area so ZERO old logo pixels
+    //    can ever show through, with smooth feathered edges above and below.
+    const float fade_top = top_rect.y + top_rect.h * 0.72f;
+    const float core_top = top_rect.y + top_rect.h * 0.85f;
+    const float core_bot = bot_rect.y + bot_rect.h * 0.43f;
+    const float fade_bot = bot_rect.y + bot_rect.h * 0.49f;
+    const float band_h = core_bot - core_top;
     if (band_h <= 10.0f) return;
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    // Soft vertical feather (no hard rectangle edges!) matching the Grimoire teal backdrop
-    const int strips = 24;
-    const float strip_h = band_h / static_cast<float>(strips);
-    for (int i = 0; i < strips; ++i) {
-        const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(strips); // 0..1
-        // Smooth bell curve: 0 at edges, 1 in middle
-        const float edge = std::sin(u * 3.14159265f);
-        const float weight = std::min(1.0f, edge * 1.45f);
-        const uint8_t alpha = static_cast<uint8_t>(weight * 235.0f);
-        SDL_SetRenderDrawColor(renderer, 18, 72, 82, alpha);
-        SDL_FRect sr{bot_rect.x, band_top + i * strip_h, bot_rect.w, strip_h + 1.0f};
+    // Top feather (fade_top -> core_top)
+    const int fsteps = 12;
+    const float tf_h = (core_top - fade_top) / static_cast<float>(fsteps);
+    for (int i = 0; i < fsteps; ++i) {
+        const float u = static_cast<float>(i + 1) / static_cast<float>(fsteps);
+        const uint8_t a = static_cast<uint8_t>(u * u * 255.0f);
+        SDL_SetRenderDrawColor(renderer, 14, 62, 74, a);
+        SDL_FRect sr{bot_rect.x, fade_top + i * tf_h, bot_rect.w, tf_h + 1.0f};
+        SDL_RenderFillRect(renderer, &sr);
+    }
+    // 100% OPAQUE core masking old "FINAL FANTASY TACTICS A2 / Grimoire of the Rift" completely!
+    SDL_SetRenderDrawColor(renderer, 14, 62, 74, 255);
+    SDL_FRect core_r{bot_rect.x, core_top, bot_rect.w, core_bot - core_top};
+    SDL_RenderFillRect(renderer, &core_r);
+    // Bottom feather (core_bot -> fade_bot)
+    const float bf_h = (fade_bot - core_bot) / static_cast<float>(fsteps);
+    for (int i = 0; i < fsteps; ++i) {
+        const float u = 1.0f - static_cast<float>(i + 1) / static_cast<float>(fsteps);
+        const uint8_t a = static_cast<uint8_t>(u * u * 255.0f);
+        SDL_SetRenderDrawColor(renderer, 14, 62, 74, a);
+        SDL_FRect sr{bot_rect.x, core_bot + i * bf_h, bot_rect.w, bf_h + 1.0f};
         SDL_RenderFillRect(renderer, &sr);
     }
 
@@ -351,13 +363,14 @@ void hd_maybe_render_title_logo(SDL_Renderer* renderer,
                              : 0.5f;
     float draw_w = bot_rect.w * 0.94f;
     float draw_h = draw_w * aspect;
-    if (draw_h > band_h * 1.08f) {
-        draw_h = band_h * 1.08f;
+    const float full_h = fade_bot - fade_top;
+    if (draw_h > full_h * 0.96f) {
+        draw_h = full_h * 0.96f;
         draw_w = draw_h / aspect;
     }
     SDL_FRect dst{
         bot_rect.x + (bot_rect.w - draw_w) * 0.5f,
-        band_top + (band_h - draw_h) * 0.5f,
+        (core_top + core_bot - draw_h) * 0.5f,
         draw_w,
         draw_h
     };

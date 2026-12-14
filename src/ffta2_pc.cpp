@@ -68,7 +68,9 @@ void execute_main_menu_item(int idx, SDL_Renderer* renderer, PcActionResult* res
         }
         case 4: { // Language
             cycle_language();
-            save_language_code(g_base_dir, lang_code(get_language()));
+            const std::string code = lang_code(get_language());
+            save_language_code(g_base_dir, code);
+            hot_swap_rom_language(g_base_dir, code);
             pc_show_toast(tr().toast_lang_switched);
             if (res) res->request_lang_reload = true;
             break;
@@ -136,7 +138,7 @@ PcActionResult pc_handle_event(const SDL_Event& ev, SDL_Renderer* renderer, int 
     // Global function hotkeys (work anytime!)
     if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
         const SDL_Scancode sc = ev.key.scancode;
-        if (sc == SDL_SCANCODE_F10) {
+        if (sc == SDL_SCANCODE_F10 || (sc == SDL_SCANCODE_ESCAPE && g_mode == OverlayMode::None)) {
             if (g_mode == OverlayMode::Rewind) rewind_manager().close();
             g_mode = (g_mode == OverlayMode::None) ? OverlayMode::MainMenu : OverlayMode::None;
             g_menu_sel = 0;
@@ -168,7 +170,9 @@ PcActionResult pc_handle_event(const SDL_Event& ev, SDL_Renderer* renderer, int 
         }
         if (sc == SDL_SCANCODE_F7) {
             cycle_language();
-            save_language_code(g_base_dir, lang_code(get_language()));
+            const std::string code = lang_code(get_language());
+            save_language_code(g_base_dir, code);
+            hot_swap_rom_language(g_base_dir, code);
             pc_show_toast(tr().toast_lang_switched);
             res.consumed = true;
             res.request_lang_reload = true;
