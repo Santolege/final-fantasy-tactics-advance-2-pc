@@ -20,8 +20,8 @@ struct RewindFrame {
 class RewindManager {
 public:
     static constexpr int kMaxSeconds = 100;
-    static constexpr double kCaptureIntervalSec = 1.0;
-    static constexpr size_t kMaxSnapshots = 100; // 100 * 1.0s = 100.0 seconds
+    static constexpr double kCaptureIntervalSec = 2.0;
+    static constexpr size_t kMaxSnapshots = 50; // 50 * 2.0s = 100.0 seconds
     static constexpr int kThumbW = 128;
     static constexpr int kThumbH = 96;
 

@@ -8,6 +8,8 @@ from tools_ffta2_inspect import Ffta2Archive, unpack_idx_pak
 
 FONT_BOLD = r"C:\Windows\Fonts\tahomabd.ttf"
 FONT_REG = r"C:\Windows\Fonts\tahoma.ttf"
+FONT_HAND = r"C:\Windows\Fonts\segoepr.ttf"
+FONT_HANDB = r"C:\Windows\Fonts\segoeprb.ttf"
 
 
 def decode_4bpp_grid(sf: bytes):
@@ -416,6 +418,199 @@ def localize_name_dst(orig_data: bytes, lang: str) -> bytes:
         row_off = pix_off + (y * w) // 2
         for x in range(0, w, 2):
             out[row_off + (x >> 1)] = (grid[y][x] & 0xF) | ((grid[y][x + 1] & 0xF) << 4)
+    return bytes(out)
+
+
+def localize_cha_make_8bit(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/cha_make_8bit_dst.bin ('My Summer Vacation' notebook header)."""
+    is_ru = (lang == "ru")
+    out = bytearray(orig_data)
+    h0, w, h, nf = struct.unpack_from("<HHHH", out, 0)
+    nrect, fmt = nf >> 8, nf & 0xFF
+    assert w == 256 and h == 192 and fmt == 2
+    pix_off = 8 + nrect * 8
+
+    # Erase English "My Summer Vacation" (x=24..232, y=34..56) + descender tail of "y" below underline (y=59..63)
+    for y in range(34, 57):
+        row_off = pix_off + y * w
+        for x in range(24, 232):
+            out[row_off + x] = 168  # exact parchment paper index
+    for y in range(59, 64):
+        row_off = pix_off + y * w
+        for x in range(44, 66):
+            out[row_off + x] = 168
+
+    title = "Мои летние каникулы" if is_ru else "Мої літні канікули"
+    fp = FONT_HANDB if os.path.exists(FONT_HANDB) else FONT_BOLD
+    sz = 16
+    font = ImageFont.truetype(fp, sz)
+    while sz > 10:
+        bb = font.getbbox(title)
+        if bb and (bb[2] - bb[0]) <= 202:
+            break
+        sz -= 1
+        font = ImageFont.truetype(fp, sz)
+
+    img = Image.new("L", (208, 24), 0)
+    d = ImageDraw.Draw(img)
+    bb = font.getbbox(title)
+    if bb:
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        d.text(((208 - tw) // 2 - bb[0], (23 - th) // 2 - bb[1]), title, font=font, fill=255)
+    for y in range(23):
+        row_off = pix_off + (34 + y) * w + 24
+        for x in range(208):
+            v = img.getpixel((x, y))
+            if v >= 145:
+                out[row_off + x] = 235  # rich reddish-brown header ink
+            elif v >= 70:
+                out[row_off + x] = 240  # soft anti-alias blend
+    return bytes(out)
+
+
+def localize_cha_make_4bit(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/cha_make_4bit_dst.bin (all 3 Summer Vacation quiz pages)."""
+    is_ru = (lang == "ru")
+    out = bytearray(orig_data)
+    h0, w, h, nf = struct.unpack_from("<HHHH", out, 0)
+    nrect, fmt = nf >> 8, nf & 0xFF
+    assert w == 256 and h == 456 and fmt == 1
+    pix_off = 8 + nrect * 8
+
+    grid = [[0] * w for _ in range(h)]
+    for y in range(h):
+        row_off = pix_off + (y * w) // 2
+        for x in range(0, w, 2):
+            b = out[row_off + (x >> 1)]
+            grid[y][x] = b & 0xF
+            grid[y][x + 1] = (b >> 4) & 0xF
+
+    if is_ru:
+        pages = [
+            # (y_base, question, [ans1, ans2, ans3])
+            (304, "1. Этим летом я собираюсь...", [
+                "Гулять с друзьями!",
+                "Играть в игры без остановки!",
+                "Готовиться к новому году!",
+            ]),
+            (152, "2. Моя цель на это лето...", [
+                "Проплыть полмили!",
+                "Прокачать воина до 75 ур.!",
+                "Выучить иностранный язык!",
+            ]),
+            (0, "3. В новом году обещаю не...", [
+                "Плохо вести себя в классе.",
+                "Просыпать по утрам.",
+                "Давать псу есть домашку.",
+            ]),
+        ]
+    else:
+        pages = [
+            (304, "1. Цього літа я збираюся...", [
+                "Гуляти з друзями!",
+                "Грати в ігри без зупинки!",
+                "Готуватися до нового року!",
+            ]),
+            (152, "2. Моя мета на це літо...", [
+                "Проплисти півмилі!",
+                "Прокачати воїна до 75 рів.!",
+                "Вивчити іноземну мову!",
+            ]),
+            (0, "3. У новому році обіцяю не...", [
+                "Погано поводитися в класі.",
+                "Просипати вранці.",
+                "Давати псу їсти домашку.",
+            ]),
+        ]
+
+    fp_q = FONT_HANDB if os.path.exists(FONT_HANDB) else FONT_BOLD
+    fp_a = FONT_HAND if os.path.exists(FONT_HAND) else FONT_REG
+
+    def draw_ink(x0, y0, bw, bh, text, fp, max_sz):
+        # Erase English ink + anti-alias halo (1..7 on paper, 1..6 over girl doodle on right)
+        for y in range(y0, y0 + bh):
+            for x in range(x0, x0 + bw):
+                v = grid[y][x]
+                if x < 188:
+                    if v in (1, 2, 3, 4, 5, 6, 7):
+                        grid[y][x] = 10
+                else:
+                    if v in (1, 2, 3, 4, 5, 6):
+                        grid[y][x] = 10
+        sz = max_sz
+        font = ImageFont.truetype(fp, sz)
+        while sz > 8:
+            bb = font.getbbox(text)
+            if bb and (bb[2] - bb[0]) <= bw - 4:
+                break
+            sz -= 1
+            font = ImageFont.truetype(fp, sz)
+        img = Image.new("L", (bw, bh), 0)
+        d = ImageDraw.Draw(img)
+        bb = font.getbbox(text)
+        if bb:
+            th = bb[3] - bb[1]
+            d.text((2 - bb[0], max(0, (bh - th) // 2) - bb[1]), text, font=font, fill=255)
+        for y in range(bh):
+            for x in range(bw):
+                v = img.getpixel((x, y))
+                if v >= 145:
+                    grid[y0 + y][x0 + x] = 1
+                elif v >= 75:
+                    grid[y0 + y][x0 + x] = 4
+
+    for y_base, q_text, answers in pages:
+        # Question header line: x=16..244, y=y_base+32..y_base+62
+        draw_ink(16, y_base + 32, 228, 30, q_text, fp_q, 13)
+        # 3 answers right of the checkboxes (checkboxes are at x=28..48 -> keep untouched!)
+        # Answer row y offsets inside each 152px block: ~72, ~96, ~120
+        for ai, ans in enumerate(answers):
+            draw_ink(50, y_base + 70 + ai * 24, 180, 22, ans, fp_a, 12)
+
+    for y in range(h):
+        row_off = pix_off + (y * w) // 2
+        for x in range(0, w, 2):
+            out[row_off + (x >> 1)] = (grid[y][x] & 0xF) | ((grid[y][x + 1] & 0xF) << 4)
+    return bytes(out)
+
+
+def localize_battle_clear(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/battle_clear_dst.bin (FAILED / COMPLETE! battle result banners)."""
+    is_ru = (lang == "ru")
+    out = bytearray(orig_data)
+    h0, w, h, nf = struct.unpack_from("<HHHH", out, 0)
+    nrect, fmt = nf >> 8, nf & 0xFF
+    if not (w == 256 and h == 64 and fmt == 4):
+        return orig_data
+    pix_off = 8 + nrect * 8
+    # Sample background band bytes at x=10 for each row y=0..63 so we keep the exact red/orange stripes!
+    bg_rows = [out[pix_off + y * w + 10] for y in range(64)]
+
+    def draw_banner(y0, text, fill_b, shad_b):
+        for y in range(y0 + 3, y0 + 29):
+            row_off = pix_off + y * w
+            for x in range(32, 224):
+                out[row_off + x] = bg_rows[y]
+        font = ImageFont.truetype(FONT_BOLD, 20)
+        img = Image.new("L", (192, 26), 0)
+        d = ImageDraw.Draw(img)
+        bb = font.getbbox(text)
+        if bb:
+            tw, th = bb[2] - bb[0], bb[3] - bb[1]
+            d.text(((192 - tw) // 2 - bb[0], (26 - th) // 2 - bb[1]), text, font=font, fill=255)
+        for y in range(26):
+            row_off = pix_off + (y0 + 3 + y) * w + 32
+            for x in range(192):
+                if img.getpixel((x, y)) >= 120:
+                    out[row_off + x] = fill_b
+                elif y > 0 and x > 0 and img.getpixel((x - 1, y - 1)) >= 120:
+                    out[row_off + x] = shad_b
+
+    # Sample brightest pixel & darkest pixel in top & bottom halves
+    top_fill = max((out[pix_off + y * w + x] for y in range(6, 26) for x in range(85, 170) if (out[pix_off + y * w + x] >> 5) == 7), default=0xFF)
+    bot_fill = max((out[pix_off + y * w + x] for y in range(38, 58) for x in range(60, 196) if (out[pix_off + y * w + x] >> 5) == 7), default=0xFF)
+    draw_banner(0, "ПРОВАЛ", top_fill, (7 << 5) | 1)
+    draw_banner(32, "ПОБЕДА!" if is_ru else "ПЕРЕМОГА!", bot_fill, (7 << 5) | 1)
     return bytes(out)
 
 

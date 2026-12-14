@@ -9,7 +9,10 @@ import ndspy.rom
 sys.path.insert(0, r"D:\AI\ffta2-pc")
 from tools_ffta2_inspect import Ffta2Archive, unpack_idx_pak, decode_str, filename_crc
 from tools_build_cyrillic_font import build_cyrillic_font, CYRILLIC_ENCODE
-from tools_translate_graphics import localize_nc_pak, localize_title_dst, localize_name_dst
+from tools_translate_graphics import (
+    localize_nc_pak, localize_title_dst, localize_name_dst,
+    localize_cha_make_8bit, localize_cha_make_4bit, localize_battle_clear,
+)
 
 ROM_PATH = r"D:\Games\Emu\NDS\Final Fantasy Tactics A2 - Grimoire of the Rift (US).nds"
 TRANS_DIR = r"D:\AI\ffta2-pc\translations"
@@ -166,7 +169,11 @@ def rebuild_string_table(orig_sf: bytes, trans_map: dict, align16: bool = True,
             tr = overrides[i]
         else:
             en = decode_str(orig_sf[so:so + sl])
-            tr = trans_map.get(en, en)
+            # Never expand dummy 'AAAA...' debug strings
+            if "AAAAA" in en:
+                tr = en
+            else:
+                tr = trans_map.get(en, en)
         enc = encode_ffta2_str(tr)
         lines = max(1, count_max_lines(enc)) if has_lines else 0
         encoded_list.append((enc, lines))
@@ -338,7 +345,16 @@ def build_ffpatch(rom_path: str, lang: str):
     replacements["menu/dst_bin/us/name_dst.bin"] = localize_name_dst(
         arc.get_file("menu/dst_bin/us/name_dst.bin"), lang
     )
-    print(f"[{lang}] Localized title_2_dst.bin & name_dst.bin", flush=True)
+    replacements["menu/dst_bin/us/cha_make_8bit_dst.bin"] = localize_cha_make_8bit(
+        arc.get_file("menu/dst_bin/us/cha_make_8bit_dst.bin"), lang
+    )
+    replacements["menu/dst_bin/us/cha_make_4bit_dst.bin"] = localize_cha_make_4bit(
+        arc.get_file("menu/dst_bin/us/cha_make_4bit_dst.bin"), lang
+    )
+    replacements["menu/dst_bin/us/battle_clear_dst.bin"] = localize_battle_clear(
+        arc.get_file("menu/dst_bin/us/battle_clear_dst.bin"), lang
+    )
+    print(f"[{lang}] Localized title_2, name, cha_make_8bit, cha_make_4bit, battle_clear", flush=True)
 
     # Map replacements to (fid, list_idx_or_None)
     rep_by_slot = {}

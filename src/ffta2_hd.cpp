@@ -295,14 +295,85 @@ SDL_Texture* hd_logo_texture(int* w_out, int* h_out) {
     return g_logo_tex;
 }
 
-void hd_maybe_render_title_logo(SDL_Renderer* renderer, const SDL_FRect& top_rect,
-                                const uint32_t* top_pixels, int top_w) {
-    (void)renderer;
-    (void)top_rect;
-    (void)top_pixels;
-    (void)top_w;
-    // Title logo is rendered in our PC Title Banner / Pause Menu header and can also be
-    // triggered on title-screen detection once FFTA2's title screen framebuffer signature is captured.
+void hd_maybe_render_title_logo(SDL_Renderer* renderer,
+                                const SDL_FRect& top_rect,
+                                const SDL_FRect& bot_rect,
+                                const uint32_t* top_pixels, int top_w,
+                                const uint32_t* bot_pixels, int bot_w) {
+    if (!renderer || !g_logo_tex || !top_pixels || !bot_pixels) return;
+    if (top_w < 256 || bot_w < 256) return;
+
+    auto px_rgb = [](const uint32_t* buf, int stride, int x, int y, int& r, int& g, int& b) {
+        const uint32_t c = buf[y * stride + x];
+        r = static_cast<int>((c >> 16) & 0xFF);
+        g = static_cast<int>((c >> 8) & 0xFF);
+        b = static_cast<int>(c & 0xFF);
+    };
+
+    // 1. Verify dark teal sky at top-left (4,4) and bottom corners (4,185), (250,185)
+    int r, g, b;
+    px_rgb(top_pixels, top_w, 4, 4, r, g, b);
+    if (r > 45 || g < 55 || g > 130 || b < 70 || b > 145) return;
+    px_rgb(bot_pixels, bot_w, 4, 185, r, g, b);
+    if (r > 50 || g < 60 || g > 135 || b < 75 || b > 150) return;
+    px_rgb(bot_pixels, bot_w, 250, 185, r, g, b);
+    if (r > 50 || g < 60 || g > 135 || b < 75 || b > 150) return;
+
+    // 2. Verify the bright red "A2" emblem pixels in bottom screen y=0..55, x=195..254
+    int red_count = 0;
+    for (int y = 0; y < 55; y += 2) {
+        for (int x = 195; x < 254; x += 2) {
+            px_rgb(bot_pixels, bot_w, x, y, r, g, b);
+            if (r > 170 && g < 90 && b < 80) {
+                ++red_count;
+            }
+        }
+    }
+    if (red_count < 20) return;
+
+    // 3. Softly mask the original "FINAL FANTASY TACTICS A2 / Grimoire of the Rift" logo band
+    //    spanning the bottom edge of top_rect (last 10%) and top 42% of bot_rect,
+    //    leaving the menu buttons (Новая игра / Сложность) below 100% visible!
+    const float band_top = top_rect.y + top_rect.h * 0.86f;
+    const float band_bot = bot_rect.y + bot_rect.h * 0.44f;
+    const float band_h = band_bot - band_top;
+    if (band_h <= 10.0f) return;
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    // Feathered translucent dark-emerald backdrop so old logo letters never bleed through
+    const int steps = 8;
+    for (int i = 0; i < steps; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(steps);
+        const float pad_y = t * band_h * 0.14f;
+        const uint8_t alpha = static_cast<uint8_t>(28 + i * 26);
+        SDL_SetRenderDrawColor(renderer, 12, 48, 56, alpha);
+        SDL_FRect r_veil{
+            bot_rect.x + bot_rect.w * 0.01f,
+            band_top + pad_y,
+            bot_rect.w * 0.98f,
+            band_h - pad_y * 2.0f
+        };
+        SDL_RenderFillRect(renderer, &r_veil);
+    }
+
+    // 4. Render our high-res custom "Final Fantasy Tactics Advance 2 PC" logo!
+    const float logo_w = bot_rect.w * 0.96f;
+    const float aspect = (g_logo_w > 0 && g_logo_h > 0)
+                             ? (static_cast<float>(g_logo_h) / static_cast<float>(g_logo_w))
+                             : 0.5f;
+    float logo_h = logo_w * aspect;
+    float draw_w = logo_w;
+    if (logo_h > band_h * 1.18f) {
+        logo_h = band_h * 1.18f;
+        draw_w = logo_h / aspect;
+    }
+    SDL_FRect dst{
+        bot_rect.x + (bot_rect.w - draw_w) * 0.5f,
+        band_top + (band_h - logo_h) * 0.5f,
+        draw_w,
+        logo_h
+    };
+    SDL_RenderTexture(renderer, g_logo_tex, nullptr, &dst);
 }
 
 } // namespace ffta2

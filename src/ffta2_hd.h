@@ -42,9 +42,12 @@ void hd_init_textures(SDL_Renderer* renderer, const std::string& hd_dir);
 void hd_destroy_textures();
 SDL_Texture* hd_logo_texture(int* w_out = nullptr, int* h_out = nullptr);
 
-// Detect if the current top screen is likely the FFTA2 Title Screen (bright/parchment sky + logo)
-// and optionally composite our redesigned HD PC logo cleanly!
-void hd_maybe_render_title_logo(SDL_Renderer* renderer, const SDL_FRect& top_rect,
-                                const uint32_t* top_pixels, int top_w);
+// Detect if the current screens are the FFTA2 Title/Difficulty Screen and replace
+// the original logo with our redesigned HD "Final Fantasy Tactics Advance 2 PC" logo.
+void hd_maybe_render_title_logo(SDL_Renderer* renderer,
+                                const SDL_FRect& top_rect,
+                                const SDL_FRect& bot_rect,
+                                const uint32_t* top_pixels, int top_w,
+                                const uint32_t* bot_pixels, int bot_w);
 
 } // namespace ffta2
