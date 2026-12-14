@@ -250,6 +250,175 @@ def localize_nc_pak(ncs: list, lang: str) -> list:
     return out
 
 
+def _draw_a3i5_label(buf: bytearray, pix_off: int, img_w: int,
+                     x0: int, y0: int, w: int, h: int, text: str,
+                     fill_top: int, fill_bot: int, outline_byte: int, shadow_byte: int,
+                     font_size: int = 12, align: str = "left", y_nudge: int = 0):
+    """Clear rect in an A3I5 linear image with 0x1F (transparent) and render crisp Square-Enix-style outlined text."""
+    for y in range(y0, y0 + h):
+        row_off = pix_off + y * img_w
+        for x in range(x0, x0 + w):
+            buf[row_off + x] = 0x1F
+
+    sz = font_size
+    font = ImageFont.truetype(FONT_BOLD, sz)
+    while sz > 8:
+        bbox = font.getbbox(text)
+        tw = (bbox[2] - bbox[0]) if bbox else 0
+        if tw <= w - 4:
+            break
+        sz -= 1
+        font = ImageFont.truetype(FONT_BOLD, sz)
+
+    img = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(img)
+    bbox = font.getbbox(text)
+    if bbox:
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        if align == "center":
+            tx = max(2, (w - tw) // 2) - bbox[0]
+        else:
+            tx = 2 - bbox[0]
+        ty = max(1, (h - th) // 2 + y_nudge) - bbox[1]
+        d.text((tx, ty), text, font=font, fill=255)
+
+    mask = [[1 if img.getpixel((x, y)) >= 115 else 0 for x in range(w)] for y in range(h)]
+    # Find vertical midpoint of active glyph pixels for authentic 2-tone fill
+    ys = [y for y in range(h) if any(mask[y])]
+    mid_y = (min(ys) + max(ys)) // 2 if ys else h // 2
+
+    out_mask = [[0] * w for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            if mask[y][x]:
+                continue
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    if dx == 0 and dy == 0:
+                        continue
+                    ny, nx = y + dy, x + dx
+                    if 0 <= ny < h and 0 <= nx < w and mask[ny][nx]:
+                        out_mask[y][x] = 1
+                        break
+                if out_mask[y][x]:
+                    break
+
+    for y in range(h):
+        row_off = pix_off + (y0 + y) * img_w + x0
+        for x in range(w):
+            if mask[y][x]:
+                buf[row_off + x] = fill_top if y <= mid_y else fill_bot
+            elif out_mask[y][x]:
+                buf[row_off + x] = outline_byte
+            else:
+                if (y > 0 and out_mask[y - 1][x]) or (x > 0 and out_mask[y][x - 1]):
+                    buf[row_off + x] = shadow_byte
+
+
+def localize_title_dst(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/title_2_dst.bin (A3I5 256x233 title screen & difficulty buttons)."""
+    is_ru = (lang == "ru")
+    out = bytearray(orig_data)
+    h0, w, h, nf = struct.unpack_from("<HHHH", out, 0)
+    nrect, fmt = nf >> 8, nf & 0xFF
+    assert w == 256 and h == 233 and fmt == 4, f"Unexpected title_2_dst header: {w}x{h} fmt={fmt}"
+    pix_off = 8 + nrect * 8
+
+    # Exact A3I5 bytes: (fill_top, fill_bot, black_outline, soft_shadow)
+    SEL = ((7 << 5) | 11, (7 << 5) | 7,  (7 << 5) | 1, (3 << 5) | 1)   # Orange selected
+    ACT = ((7 << 5) | 25, (7 << 5) | 22, (7 << 5) | 1, (3 << 5) | 1)   # Cyan active
+    DIS = ((7 << 5) | 28, (7 << 5) | 28, (7 << 5) | 1, (3 << 5) | 1)   # Grey disabled
+    HDR = ((7 << 5) | 31, (7 << 5) | 26, (7 << 5) | 1, (3 << 5) | 1)   # White header ("Difficulty")
+
+    lbl_new  = "Новая игра"  if is_ru else "Нова гра"
+    lbl_load = "Загрузить"   if is_ru else "Завантажити"
+    lbl_cont = "Продолжить"  if is_ru else "Продовжити"
+    lbl_trd  = "Обмен"       if is_ru else "Обмін"
+    lbl_lang = "Язык"        if is_ru else "Мова"
+    lbl_diff = "Сложность"   if is_ru else "Складність"
+    lbl_norm = "Обычная"     if is_ru else "Звичайна"
+    lbl_hard = "Сложная"     if is_ru else "Складна"
+
+    items = [
+        # (x0, y0, clear_w, draw_x_off, draw_w, h, text, style, font_size)
+        # Main menu items have a 45px transparent left margin for the sword cursor!
+        (0,   80, 128, 45, 83, 20, lbl_new,  SEL, 12),  # R[0] New Game (selected)
+        (0,  100, 128, 45, 83, 20, lbl_new,  ACT, 12),  # R[4] New Game (active)
+        (0,    0, 128, 45, 83, 20, lbl_new,  DIS, 12),  # R[8] New Game (disabled)
+        (128, 60, 128, 45, 83, 20, lbl_load, SEL, 12),  # R[1] Load (selected)
+        (128, 80, 128, 45, 83, 20, lbl_load, ACT, 12),  # R[5] Load (active)
+        (128, 40, 128, 45, 83, 20, lbl_load, DIS, 12),  # R[9] Load (disabled)
+        (0,   60, 128, 45, 83, 20, lbl_cont, SEL, 12),  # R[2] Continue (selected)
+        (0,   20, 128, 45, 83, 20, lbl_cont, ACT, 12),  # R[6] Continue (active)
+        (0,   40, 128, 45, 83, 20, lbl_cont, DIS, 12),  # R[10] Continue (disabled)
+        # Language & Difficulty & Normal/Hard
+        (128,153, 104,  0,104, 16, lbl_lang, ACT, 12),  # R[28] Language (active)
+        (104,169, 104,  0,104, 16, lbl_lang, SEL, 12),  # R[29] Language (selected)
+        (0,  169, 104,  0,104, 16, lbl_lang, DIS, 12),  # R[30] Language (disabled)
+        (14, 153, 114,  0,114, 16, lbl_diff, HDR, 12),  # R[14] Difficulty (keep white box at x=0..13)
+        (128,201,  64,  6, 58, 16, lbl_norm, ACT, 11),  # R[15] Normal (active)
+        (64, 201,  64,  6, 58, 16, lbl_norm, SEL, 11),  # R[16] Normal (selected)
+        (0,  201,  64,  6, 58, 16, lbl_hard, ACT, 11),  # R[17] Hard (active)
+        (192,201,  64,  6, 58, 16, lbl_hard, SEL, 11),  # R[18] Hard (selected)
+    ]
+    for x0, y0, cw, dx, dw, rh, text, (ft, fb, ob, sb), fsz in items:
+        for y in range(y0, y0 + rh):
+            row_off = pix_off + y * w
+            for x in range(x0, x0 + cw):
+                out[row_off + x] = 0x1F
+        _draw_a3i5_label(out, pix_off, w, x0 + dx, y0, dw, rh, text, ft, fb, ob, sb, font_size=fsz, align="left")
+
+    # Trade + DS icon: preserve DS icon (orig rel_x=77..96) shifted right by +14px to rel_x=91..110!
+    for y0, (ft, fb, ob, sb) in [(100, SEL), (0, ACT), (20, DIS)]:
+        icon = [[out[pix_off + (y0 + y) * w + (128 + 77 + x)] for x in range(20)] for y in range(20)]
+        for y in range(y0, y0 + 20):
+            row_off = pix_off + y * w
+            for x in range(128, 256):
+                out[row_off + x] = 0x1F
+        _draw_a3i5_label(out, pix_off, w, 128 + 45, y0, 44, 20, lbl_trd, ft, fb, ob, sb, font_size=12, align="left")
+        for y in range(20):
+            row_off = pix_off + (y0 + y) * w + 128 + 91
+            for x in range(20):
+                out[row_off + x] = icon[y][x]
+    return bytes(out)
+
+
+def localize_name_dst(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/name_dst.bin (linear 4bpp 128x181: Delete & Done buttons)."""
+    is_ru = (lang == "ru")
+    out = bytearray(orig_data)
+    h0, w, h, nf = struct.unpack_from("<HHHH", out, 0)
+    nrect, fmt = nf >> 8, nf & 0xFF
+    assert w == 128 and h == 181 and fmt == 1, f"Unexpected name_dst header: {w}x{h} fmt={fmt}"
+    pix_off = 8 + nrect * 8
+
+    # Decode linear 4bpp to 2D grid
+    grid = [[0] * w for _ in range(h)]
+    for y in range(h):
+        row_off = pix_off + (y * w) // 2
+        for x in range(0, w, 2):
+            b = out[row_off + (x >> 1)]
+            grid[y][x] = b & 0xF
+            grid[y][x + 1] = (b >> 4) & 0xF
+
+    # N[16] (16,72,46,28) = (B) Delete -> redraw lower label area (18..60, 88..98), keep (B) icon above!
+    # N[17] (62,72,46,28) = (X) Done   -> redraw lower label area (64..106, 88..98), keep (X) icon above!
+    lbl_del  = "Стереть" if is_ru else "Стерти"
+    lbl_done = "Готово"
+    draw_label_on_grid(grid, 18, 88, 60, 98, lbl_del,  fg_idx=13, bg_idx=15, outline_idx=9,
+                       font_path=FONT_REG, font_size=9, align="center")
+    draw_label_on_grid(grid, 64, 88, 106, 98, lbl_done, fg_idx=13, bg_idx=15, outline_idx=9,
+                       font_path=FONT_REG, font_size=9, align="center")
+
+    # Re-encode linear 4bpp
+    for y in range(h):
+        row_off = pix_off + (y * w) // 2
+        for x in range(0, w, 2):
+            out[row_off + (x >> 1)] = (grid[y][x] & 0xF) | ((grid[y][x + 1] & 0xF) << 4)
+    return bytes(out)
+
+
 if __name__ == "__main__":
     import ndspy.rom
     rom = ndspy.rom.NintendoDSRom.fromFile(r"D:\Games\Emu\NDS\Final Fantasy Tactics A2 - Grimoire of the Rift (US).nds")

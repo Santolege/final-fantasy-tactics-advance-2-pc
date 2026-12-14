@@ -9,7 +9,7 @@ import ndspy.rom
 sys.path.insert(0, r"D:\AI\ffta2-pc")
 from tools_ffta2_inspect import Ffta2Archive, unpack_idx_pak, decode_str, filename_crc
 from tools_build_cyrillic_font import build_cyrillic_font, CYRILLIC_ENCODE
-from tools_translate_graphics import localize_nc_pak
+from tools_translate_graphics import localize_nc_pak, localize_title_dst, localize_name_dst
 
 ROM_PATH = r"D:\Games\Emu\NDS\Final Fantasy Tactics A2 - Grimoire of the Rift (US).nds"
 TRANS_DIR = r"D:\AI\ffta2-pc\translations"
@@ -150,7 +150,8 @@ def count_max_lines(encoded: bytes) -> int:
     return max_lines
 
 
-def rebuild_string_table(orig_sf: bytes, trans_map: dict, align16: bool = True) -> bytes:
+def rebuild_string_table(orig_sf: bytes, trans_map: dict, align16: bool = True,
+                         overrides: dict = None) -> bytes:
     if not orig_sf or len(orig_sf) < 2:
         return orig_sf
     cnt = struct.unpack_from("<H", orig_sf, 0)[0]
@@ -161,8 +162,11 @@ def rebuild_string_table(orig_sf: bytes, trans_map: dict, align16: bool = True) 
     encoded_list = []
     for i in range(cnt):
         sl, so, orig_lines = struct.unpack_from("<IIH", orig_sf, 2 + i * 10)
-        en = decode_str(orig_sf[so:so + sl])
-        tr = trans_map.get(en, en)
+        if overrides is not None and i in overrides:
+            tr = overrides[i]
+        else:
+            en = decode_str(orig_sf[so:so + sl])
+            tr = trans_map.get(en, en)
         enc = encode_ffta2_str(tr)
         lines = max(1, count_max_lines(enc)) if has_lines else 0
         encoded_list.append((enc, lines))
@@ -227,6 +231,51 @@ def encode_table_id(offset: int, size: int):
     return a, b
 
 
+def get_jd_message_overrides(lang: str) -> dict:
+    """Exact overrides for Name Entry keyboard (SF 19/20/21) and short Name Entry headers (SF 9)."""
+    latin_up = list("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    latin_lo = list("abcdefghijklmnopqrstuvwxyz")
+    if lang == "ru":
+        sf19 = (
+            list("АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЬЭЮЯ")
+            + list("абвгдежзийклмнопрстуфхцчшщьэюя")
+            + [" "] * 10
+        )
+        sf20 = (
+            list("ЁЪЫ") + latin_up + [" "]
+            + list("ёъы") + latin_lo + [" "]
+            + [" "] * 10
+        )
+        sf9 = {125: "Введите имя.", 126: "Имя клана."}
+    else:  # uk
+        sf19 = (
+            list("АБВГДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЮЯ")
+            + list("абвгдеєжзиіїйклмнопрстуфхцчшюя")
+            + [" "] * 10
+        )
+        sf20 = (
+            list("ҐЩЬ") + latin_up + [" "]
+            + list("ґщь") + latin_lo + [" "]
+            + [" "] * 10
+        )
+        sf9 = {125: "Введіть ім'я.", 126: "Назва клану."}
+
+    sf21 = (
+        list("0123456789")
+        + ["!", "?", "-", "'", '"', "_", ",", ".", ":", ";"]
+        + ["/", "`", "°", "%", "#", "&", "*", "+", "=", "♪"]
+        + ["←", "→", "↑", "↓", " ", " ", " ", " ", " ", " "]
+        + ["(", ")", "{", "}", "<96>", "<97>", "<", ">", "«", "»"]
+        + [" "] * 20
+    )
+    return {
+        9: sf9,
+        19: {i: ch for i, ch in enumerate(sf19)},
+        20: {i: ch for i, ch in enumerate(sf20)},
+        21: {i: ch for i, ch in enumerate(sf21)},
+    }
+
+
 def build_ffpatch(rom_path: str, lang: str):
     trans_path = os.path.join(TRANS_DIR, f"strings_{lang}.json")
     assert os.path.exists(trans_path), f"Missing {trans_path}"
@@ -251,6 +300,7 @@ def build_ffpatch(rom_path: str, lang: str):
     replacements["menu/font/FontWidthTable.bin"] = new_font_wtab
 
     # 2. All 5 Text Archives (33,198 strings!)
+    jd_overrides = get_jd_message_overrides(lang)
     for idx_n, pak_n, is_tbl in [
         ("system/rom/JD_message_rom_0.idx", "system/rom/JD_message_0.pak", True),
         ("event/rom/ev_msg0_rom.idx", "event/rom/ev_msg0.pak", True),
@@ -260,11 +310,13 @@ def build_ffpatch(rom_path: str, lang: str):
     ]:
         subs = unpack_idx_pak(arc.get_file(idx_n), arc.get_file(pak_n))
         new_subs = []
-        for sf in subs:
+        is_jd = (pak_n == "system/rom/JD_message_0.pak")
+        for sf_idx, sf in enumerate(subs):
             if sf is None:
                 new_subs.append(None)
             elif is_tbl:
-                new_subs.append(rebuild_string_table(sf, trans_map, align16=True))
+                ov = jd_overrides.get(sf_idx) if is_jd else None
+                new_subs.append(rebuild_string_table(sf, trans_map, align16=True, overrides=ov))
             else:
                 new_subs.append(rebuild_string_single(sf, trans_map))
         n_idx, n_pak = repack_idx_pak(new_subs)
@@ -272,13 +324,21 @@ def build_ffpatch(rom_path: str, lang: str):
         replacements[pak_n] = n_pak
         print(f"[{lang}] Repacked {pak_n}: {len(n_pak)} bytes", flush=True)
 
-    # 3. Menu & UI Graphics (nc.pak)
+    # 3. Menu & UI Graphics (nc.pak + title_2_dst.bin + name_dst.bin)
     nc_subs = unpack_idx_pak(arc.get_file("menu/nc_rom/us/nc_rom.idx"), arc.get_file("menu/nc_rom/us/nc.pak"))
     loc_nc_subs = localize_nc_pak(nc_subs, lang)
     n_nc_idx, n_nc_pak = repack_idx_pak(loc_nc_subs)
     replacements["menu/nc_rom/us/nc_rom.idx"] = n_nc_idx
     replacements["menu/nc_rom/us/nc.pak"] = n_nc_pak
     print(f"[{lang}] Repacked localized menu graphics nc.pak: {len(n_nc_pak)} bytes", flush=True)
+
+    replacements["menu/dst_bin/us/title_2_dst.bin"] = localize_title_dst(
+        arc.get_file("menu/dst_bin/us/title_2_dst.bin"), lang
+    )
+    replacements["menu/dst_bin/us/name_dst.bin"] = localize_name_dst(
+        arc.get_file("menu/dst_bin/us/name_dst.bin"), lang
+    )
+    print(f"[{lang}] Localized title_2_dst.bin & name_dst.bin", flush=True)
 
     # Map replacements to (fid, list_idx_or_None)
     rep_by_slot = {}

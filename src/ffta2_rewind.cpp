@@ -52,7 +52,27 @@ void draw_outline_rect(SDL_Renderer* r, float x, float y, float w, float h,
 
 RewindManager& rewind_manager() { return g_rewind; }
 
+RewindManager::~RewindManager() {
+    flush_async_compress(true);
+}
+
+void RewindManager::flush_async_compress(bool wait) {
+    if (!compress_thread_.joinable()) return;
+    if (!wait && compress_busy_.load(std::memory_order_acquire)) return;
+    compress_thread_.join();
+    if (pending_ready_ && !pending_frame_.compressed_state.empty()) {
+        if (frames_.size() >= kMaxSnapshots) {
+            frames_.erase(frames_.begin());
+        }
+        frames_.push_back(std::move(pending_frame_));
+        textures_dirty_ = true;
+    }
+    pending_ready_ = false;
+    pending_frame_ = RewindFrame{};
+}
+
 void RewindManager::reset() {
+    flush_async_compress(true);
     destroy_textures();
     frames_.clear();
     last_capture_sec_ = -1.0;
@@ -77,33 +97,45 @@ void RewindManager::destroy_textures() {
 void RewindManager::on_gameplay_frame(const uint32_t* top_px, int top_w,
                                       const uint32_t* bot_px, int bot_w,
                                       double now_sec, uint64_t frame_num) {
+    // Harvest any finished background compression without blocking.
+    flush_async_compress(false);
+
     if (open_) return;
+    if (now_sec < 2.0) return;
+    if (compress_busy_.load(std::memory_order_acquire)) return;
     if (last_capture_sec_ >= 0.0 && (now_sec - last_capture_sec_) < kCaptureIntervalSec) {
         return;
     }
 
-    std::vector<uint8_t> zbuf;
     std::string err;
-    if (!nds_savestate_capture_compressed(&zbuf, &err)) {
+    NdsRewindSnapshot* snap = nds_savestate_capture_snapshot(&err);
+    if (!snap) {
         return;
     }
 
-    RewindFrame rf;
-    rf.compressed_state = std::move(zbuf);
-    downsample_2x(top_px, top_w, 192, rf.thumb_top, kThumbW, kThumbH);
-    downsample_2x(bot_px, bot_w, 192, rf.thumb_bot, kThumbW, kThumbH);
-    rf.timestamp_sec = now_sec;
-    rf.frame_index = frame_num;
+    pending_frame_ = RewindFrame{};
+    downsample_2x(top_px, top_w, 192, pending_frame_.thumb_top, kThumbW, kThumbH);
+    downsample_2x(bot_px, bot_w, 192, pending_frame_.thumb_bot, kThumbW, kThumbH);
+    pending_frame_.timestamp_sec = now_sec;
+    pending_frame_.frame_index = frame_num;
+    pending_ready_ = false;
 
-    if (frames_.size() >= kMaxSnapshots) {
-        frames_.erase(frames_.begin());
-    }
-    frames_.push_back(std::move(rf));
     last_capture_sec_ = now_sec;
-    textures_dirty_ = true;
+    compress_busy_.store(true, std::memory_order_release);
+    compress_thread_ = std::thread([this, snap]() {
+        std::string zerr;
+        std::vector<uint8_t> zbuf;
+        if (nds_savestate_compress_snapshot(snap, &zbuf, &zerr)) {
+            pending_frame_.compressed_state = std::move(zbuf);
+            pending_ready_ = true;
+        }
+        nds_savestate_free_snapshot(snap);
+        compress_busy_.store(false, std::memory_order_release);
+    });
 }
 
 void RewindManager::open(SDL_Renderer* renderer) {
+    flush_async_compress(true);
     open_ = true;
     dragging_strip_ = false;
     if (!frames_.empty()) {

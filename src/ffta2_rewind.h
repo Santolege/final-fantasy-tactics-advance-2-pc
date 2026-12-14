@@ -1,8 +1,10 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <atomic>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace ffta2 {
@@ -18,11 +20,12 @@ struct RewindFrame {
 class RewindManager {
 public:
     static constexpr int kMaxSeconds = 100;
-    static constexpr double kCaptureIntervalSec = 0.5;
-    static constexpr size_t kMaxSnapshots = 200; // 200 * 0.5s = 100.0 seconds
+    static constexpr double kCaptureIntervalSec = 1.0;
+    static constexpr size_t kMaxSnapshots = 100; // 100 * 1.0s = 100.0 seconds
     static constexpr int kThumbW = 128;
     static constexpr int kThumbH = 96;
 
+    ~RewindManager();
     void reset();
     void on_gameplay_frame(const uint32_t* top_px, int top_w,
                            const uint32_t* bot_px, int bot_w,
@@ -45,11 +48,16 @@ public:
     }
 
 private:
+    void flush_async_compress(bool wait);
     void rebuild_preview_textures(SDL_Renderer* renderer);
     bool restore_selected(std::string* error);
     void destroy_textures();
 
     std::vector<RewindFrame> frames_;
+    std::thread compress_thread_;
+    std::atomic<bool> compress_busy_{false};
+    bool pending_ready_ = false;
+    RewindFrame pending_frame_;
     double last_capture_sec_ = -1.0;
     bool open_ = false;
     int selected_ = 0;
