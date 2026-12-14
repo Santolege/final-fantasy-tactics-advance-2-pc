@@ -430,15 +430,14 @@ def localize_cha_make_8bit(orig_data: bytes, lang: str) -> bytes:
     assert w == 256 and h == 192 and fmt == 2
     pix_off = 8 + nrect * 8
 
-    # Erase English "My Summer Vacation" (x=24..232, y=34..56) + descender tail of "y" below underline (y=59..63)
-    for y in range(34, 57):
+    # Erase English "My Summer Vacation" (x=24..232, y=33..63) and redraw crisp clean underline at y=58!
+    for y in range(33, 64):
         row_off = pix_off + y * w
-        for x in range(24, 232):
+        for x in range(22, 234):
             out[row_off + x] = 168  # exact parchment paper index
-    for y in range(59, 64):
-        row_off = pix_off + y * w
-        for x in range(44, 66):
-            out[row_off + x] = 168
+    # Clean horizontal brown underline (matches original notebook line with zero stray dots)
+    for x in range(22, 234):
+        out[pix_off + 58 * w + x] = 235
 
     title = "Мои летние каникулы" if is_ru else "Мої літні канікули"
     fp = FONT_HANDB if os.path.exists(FONT_HANDB) else FONT_BOLD
@@ -468,14 +467,42 @@ def localize_cha_make_8bit(orig_data: bytes, lang: str) -> bytes:
     return bytes(out)
 
 
-def localize_cha_make_4bit(orig_data: bytes, lang: str) -> bytes:
-    """Localize menu/dst_bin/us/cha_make_4bit_dst.bin (all 3 Summer Vacation quiz pages)."""
+def localize_cha_make_4bit(orig_data: bytes, lang: str, clean_8bit_data: bytes = None) -> bytes:
+    """Localize menu/dst_bin/us/cha_make_4bit_dst.bin (all 3 Summer Vacation quiz pages).
+       Uses clean_8bit_data (cha_make_8bit_dst.bin) at dy=31 to restore 100% spotless paper & girl doodle!"""
     is_ru = (lang == "ru")
     out = bytearray(orig_data)
     h0, w, h, nf = struct.unpack_from("<HHHH", out, 0)
     nrect, fmt = nf >> 8, nf & 0xFF
     assert w == 256 and h == 456 and fmt == 1
     pix_off = 8 + nrect * 8
+
+    # Build palette nearest-match LUT from cha_make_8bit -> cha_make_4bit (indices 6..15 = paper & doodle!)
+    clean_bg = None
+    if clean_8bit_data is not None:
+        h08, w8, h8, nf8 = struct.unpack_from("<HHHH", clean_8bit_data, 0)
+        p8 = 8 + (nf8 >> 8) * 8
+        pal8_off = len(clean_8bit_data) - h08
+        pal8 = [((struct.unpack_from("<H", clean_8bit_data, pal8_off + i * 2)[0] & 31) * 8,
+                 ((struct.unpack_from("<H", clean_8bit_data, pal8_off + i * 2)[0] >> 5) & 31) * 8,
+                 ((struct.unpack_from("<H", clean_8bit_data, pal8_off + i * 2)[0] >> 10) & 31) * 8)
+                for i in range(h08 // 2)]
+        pal4_off = len(out) - h0
+        pal4 = [((struct.unpack_from("<H", out, pal4_off + i * 2)[0] & 31) * 8,
+                 ((struct.unpack_from("<H", out, pal4_off + i * 2)[0] >> 5) & 31) * 8,
+                 ((struct.unpack_from("<H", out, pal4_off + i * 2)[0] >> 10) & 31) * 8)
+                for i in range(h0 // 2)]
+        # Map each 8bit palette index to closest 4bit paper/doodle index (6..15)
+        lut = [10] * len(pal8)
+        for i, (r, g, b) in enumerate(pal8):
+            best = (1e18, 10)
+            for j in range(6, len(pal4)):
+                r4, g4, b4 = pal4[j]
+                d2 = (r - r4) ** 2 + (g - g4) ** 2 + (b - b4) ** 2
+                if d2 < best[0]:
+                    best = (d2, j)
+            lut[i] = best[1]
+        clean_bg = [[lut[clean_8bit_data[p8 + y * w8 + x]] for x in range(w8)] for y in range(h8)]
 
     grid = [[0] * w for _ in range(h)]
     for y in range(h):
@@ -487,7 +514,6 @@ def localize_cha_make_4bit(orig_data: bytes, lang: str) -> bytes:
 
     if is_ru:
         pages = [
-            # (y_base, question, [ans1, ans2, ans3])
             (304, "1. Этим летом я собираюсь...", [
                 "Гулять с друзьями!",
                 "Играть в игры без остановки!",
@@ -526,17 +552,15 @@ def localize_cha_make_4bit(orig_data: bytes, lang: str) -> bytes:
     fp_q = FONT_HANDB if os.path.exists(FONT_HANDB) else FONT_BOLD
     fp_a = FONT_HAND if os.path.exists(FONT_HAND) else FONT_REG
 
-    def draw_ink(x0, y0, bw, bh, text, fp, max_sz):
-        # Erase English ink + anti-alias halo (1..7 on paper, 1..6 over girl doodle on right)
-        for y in range(y0, y0 + bh):
-            for x in range(x0, x0 + bw):
-                v = grid[y][x]
-                if x < 188:
-                    if v in (1, 2, 3, 4, 5, 6, 7):
-                        grid[y][x] = 10
-                else:
-                    if v in (1, 2, 3, 4, 5, 6):
-                        grid[y][x] = 10
+    def draw_ink(y_base, x0, y_local, bw, bh, text, fp, max_sz):
+        # Restore 100% spotless paper + girl doodle from cha_make_8bit (dy=31) for every non-transparent pixel!
+        for dy_i in range(bh):
+            gy = y_base + y_local + dy_i
+            src_y = min(191, max(0, y_local + dy_i + 31))
+            for dx_i in range(bw):
+                gx = x0 + dx_i
+                if grid[gy][gx] != 0:
+                    grid[gy][gx] = clean_bg[src_y][gx] if clean_bg is not None else 10
         sz = max_sz
         font = ImageFont.truetype(fp, sz)
         while sz > 8:
@@ -551,21 +575,24 @@ def localize_cha_make_4bit(orig_data: bytes, lang: str) -> bytes:
         if bb:
             th = bb[3] - bb[1]
             d.text((2 - bb[0], max(0, (bh - th) // 2) - bb[1]), text, font=font, fill=255)
-        for y in range(bh):
-            for x in range(bw):
-                v = img.getpixel((x, y))
+        for dy_i in range(bh):
+            gy = y_base + y_local + dy_i
+            for dx_i in range(bw):
+                gx = x0 + dx_i
+                if grid[gy][gx] == 0:
+                    continue
+                v = img.getpixel((dx_i, dy_i))
                 if v >= 145:
-                    grid[y0 + y][x0 + x] = 1
+                    grid[gy][gx] = 1
                 elif v >= 75:
-                    grid[y0 + y][x0 + x] = 4
+                    grid[gy][gx] = 4
 
     for y_base, q_text, answers in pages:
-        # Question header line: x=16..244, y=y_base+32..y_base+62
-        draw_ink(16, y_base + 32, 228, 30, q_text, fp_q, 13)
-        # 3 answers right of the checkboxes (checkboxes are at x=28..48 -> keep untouched!)
-        # Answer row y offsets inside each 152px block: ~72, ~96, ~120
+        # Question header: x=14..248, y_local=28..64 (full clean restore!)
+        draw_ink(y_base, 14, 28, 234, 36, q_text, fp_q, 13)
+        # 3 answers right of checkboxes (checkboxes at x=28..48 stay untouched!)
         for ai, ans in enumerate(answers):
-            draw_ink(50, y_base + 70 + ai * 24, 180, 22, ans, fp_a, 12)
+            draw_ink(y_base, 50, 68 + ai * 24, 184, 24, ans, fp_a, 12)
 
     for y in range(h):
         row_off = pix_off + (y * w) // 2

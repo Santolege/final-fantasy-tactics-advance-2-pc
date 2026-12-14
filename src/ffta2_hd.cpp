@@ -310,7 +310,8 @@ void hd_maybe_render_title_logo(SDL_Renderer* renderer,
         b = static_cast<int>(c & 0xFF);
     };
 
-    // 1. Verify dark teal sky at top-left (4,4) and bottom corners (4,185), (250,185)
+    // 1. Detect the Title / Difficulty Screen Judge+Grimoire background immediately
+    //    (even before the old red "A2" finishes fading in, so the old logo never flashes!).
     int r, g, b;
     px_rgb(top_pixels, top_w, 4, 4, r, g, b);
     if (r > 45 || g < 55 || g > 130 || b < 70 || b > 145) return;
@@ -318,60 +319,47 @@ void hd_maybe_render_title_logo(SDL_Renderer* renderer,
     if (r > 50 || g < 60 || g > 135 || b < 75 || b > 150) return;
     px_rgb(bot_pixels, bot_w, 250, 185, r, g, b);
     if (r > 50 || g < 60 || g > 135 || b < 75 || b > 150) return;
+    // Also confirm emerald/mint Grimoire glow near bottom-center of top screen
+    px_rgb(top_pixels, top_w, 128, 125, r, g, b);
+    if (g < 110 || g < r + 20) return;
 
-    // 2. Verify the bright red "A2" emblem pixels in bottom screen y=0..55, x=195..254
-    int red_count = 0;
-    for (int y = 0; y < 55; y += 2) {
-        for (int x = 195; x < 254; x += 2) {
-            px_rgb(bot_pixels, bot_w, x, y, r, g, b);
-            if (r > 170 && g < 90 && b < 80) {
-                ++red_count;
-            }
-        }
-    }
-    if (red_count < 20) return;
-
-    // 3. Softly mask the original "FINAL FANTASY TACTICS A2 / Grimoire of the Rift" logo band
-    //    spanning the bottom edge of top_rect (last 10%) and top 42% of bot_rect,
-    //    leaving the menu buttons (Новая игра / Сложность) below 100% visible!
-    const float band_top = top_rect.y + top_rect.h * 0.86f;
-    const float band_bot = bot_rect.y + bot_rect.h * 0.44f;
+    // 2. Smooth feathered horizontal band centered over the original logo seam
+    //    (top_rect bottom 18% + bot_rect top 38%), leaving menu buttons below completely clear.
+    const float band_top = top_rect.y + top_rect.h * 0.80f;
+    const float band_bot = bot_rect.y + bot_rect.h * 0.40f;
     const float band_h = band_bot - band_top;
     if (band_h <= 10.0f) return;
 
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    // Feathered translucent dark-emerald backdrop so old logo letters never bleed through
-    const int steps = 8;
-    for (int i = 0; i < steps; ++i) {
-        const float t = static_cast<float>(i) / static_cast<float>(steps);
-        const float pad_y = t * band_h * 0.14f;
-        const uint8_t alpha = static_cast<uint8_t>(28 + i * 26);
-        SDL_SetRenderDrawColor(renderer, 12, 48, 56, alpha);
-        SDL_FRect r_veil{
-            bot_rect.x + bot_rect.w * 0.01f,
-            band_top + pad_y,
-            bot_rect.w * 0.98f,
-            band_h - pad_y * 2.0f
-        };
-        SDL_RenderFillRect(renderer, &r_veil);
+    // Soft vertical feather (no hard rectangle edges!) matching the Grimoire teal backdrop
+    const int strips = 24;
+    const float strip_h = band_h / static_cast<float>(strips);
+    for (int i = 0; i < strips; ++i) {
+        const float u = (static_cast<float>(i) + 0.5f) / static_cast<float>(strips); // 0..1
+        // Smooth bell curve: 0 at edges, 1 in middle
+        const float edge = std::sin(u * 3.14159265f);
+        const float weight = std::min(1.0f, edge * 1.45f);
+        const uint8_t alpha = static_cast<uint8_t>(weight * 235.0f);
+        SDL_SetRenderDrawColor(renderer, 18, 72, 82, alpha);
+        SDL_FRect sr{bot_rect.x, band_top + i * strip_h, bot_rect.w, strip_h + 1.0f};
+        SDL_RenderFillRect(renderer, &sr);
     }
 
-    // 4. Render our high-res custom "Final Fantasy Tactics Advance 2 PC" logo!
-    const float logo_w = bot_rect.w * 0.96f;
+    // 3. Render our high-res custom "Final Fantasy Tactics Advance 2 PC" logo centered cleanly!
     const float aspect = (g_logo_w > 0 && g_logo_h > 0)
                              ? (static_cast<float>(g_logo_h) / static_cast<float>(g_logo_w))
                              : 0.5f;
-    float logo_h = logo_w * aspect;
-    float draw_w = logo_w;
-    if (logo_h > band_h * 1.18f) {
-        logo_h = band_h * 1.18f;
-        draw_w = logo_h / aspect;
+    float draw_w = bot_rect.w * 0.94f;
+    float draw_h = draw_w * aspect;
+    if (draw_h > band_h * 1.08f) {
+        draw_h = band_h * 1.08f;
+        draw_w = draw_h / aspect;
     }
     SDL_FRect dst{
         bot_rect.x + (bot_rect.w - draw_w) * 0.5f,
-        band_top + (band_h - logo_h) * 0.5f,
+        band_top + (band_h - draw_h) * 0.5f,
         draw_w,
-        logo_h
+        draw_h
     };
     SDL_RenderTexture(renderer, g_logo_tex, nullptr, &dst);
 }

@@ -153,8 +153,63 @@ def count_max_lines(encoded: bytes) -> int:
     return max_lines
 
 
+REP_HALLUC_RE = re.compile(r"(.)\1{5,}")
+
+
+def sanitize_translation(en: str, tr: str, lang: str) -> str:
+    """Prevent ARM9 dialogue buffer overflows from MT hallucinations or overly long single lines."""
+    if "AAAAA" in en:
+        return en
+    if en.startswith("Mmmmm...\nDone. I got nothing."):
+        return ("Хм-м...\nГотово. Ничего не придумал.\\cC2:00\\\\end\\"
+                if lang == "ru" else "Хм-м...\nГотово. Нічого не вигадав.\\cC2:00\\\\end\\")
+    if en == "Class dismissed!\\cC2:00\\\\end\\":
+        return ("Урок окончен!\\cC2:00\\\\end\\"
+                if lang == "ru" else "Урок закінчено!\\cC2:00\\\\end\\")
+    # 1. Collapse any hallucinated character repetition (>= 6 identical chars not in EN)
+    if REP_HALLUC_RE.search(tr) and not REP_HALLUC_RE.search(en):
+        tr = REP_HALLUC_RE.sub(lambda m: m.group(1) * 3, tr)
+    # 2. Wrap any single line longer than 42 visible chars (outside control tags)
+    #    so FFTA2's fixed-size ARM9 line buffer NEVER overflows!
+    if max((len(x) for x in tr.split("\n")), default=0) > 48:
+        pages = tr.split("\\endPage\\\\end\\")
+        new_pages = []
+        for pg in pages:
+            # Don't touch option menus or strings with complex inline tags
+            if "\\endOption\\" in pg or "\\cC7:" in pg:
+                new_pages.append(pg)
+                continue
+            # Separate trailing \cC2:00\\end\ or \end\
+            tail = ""
+            m_tail = re.search(r"((?:\\c[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\\|\\end\\)+)$", pg)
+            if m_tail:
+                tail = m_tail.group(1)
+                pg = pg[:m_tail.start()]
+            # Reflow lines longer than 38 chars
+            out_lines = []
+            for ln in pg.split("\n"):
+                vis_len = len(TAG_TOKEN_RE.sub("", ln))
+                if vis_len <= 38:
+                    out_lines.append(ln)
+                else:
+                    words = ln.split(" ")
+                    cur = ""
+                    for w in words:
+                        cand = (cur + " " + w) if cur else w
+                        if len(TAG_TOKEN_RE.sub("", cand)) <= 36 or not cur:
+                            cur = cand
+                        else:
+                            out_lines.append(cur)
+                            cur = w
+                    if cur:
+                        out_lines.append(cur)
+            new_pages.append("\n".join(out_lines) + tail)
+        tr = "\\endPage\\\\end\\".join(new_pages)
+    return tr
+
+
 def rebuild_string_table(orig_sf: bytes, trans_map: dict, align16: bool = True,
-                         overrides: dict = None) -> bytes:
+                         overrides: dict = None, lang: str = "ru") -> bytes:
     if not orig_sf or len(orig_sf) < 2:
         return orig_sf
     cnt = struct.unpack_from("<H", orig_sf, 0)[0]
@@ -169,11 +224,7 @@ def rebuild_string_table(orig_sf: bytes, trans_map: dict, align16: bool = True,
             tr = overrides[i]
         else:
             en = decode_str(orig_sf[so:so + sl])
-            # Never expand dummy 'AAAA...' debug strings
-            if "AAAAA" in en:
-                tr = en
-            else:
-                tr = trans_map.get(en, en)
+            tr = sanitize_translation(en, trans_map.get(en, en), lang)
         enc = encode_ffta2_str(tr)
         lines = max(1, count_max_lines(enc)) if has_lines else 0
         encoded_list.append((enc, lines))
@@ -323,7 +374,7 @@ def build_ffpatch(rom_path: str, lang: str):
                 new_subs.append(None)
             elif is_tbl:
                 ov = jd_overrides.get(sf_idx) if is_jd else None
-                new_subs.append(rebuild_string_table(sf, trans_map, align16=True, overrides=ov))
+                new_subs.append(rebuild_string_table(sf, trans_map, align16=True, overrides=ov, lang=lang))
             else:
                 new_subs.append(rebuild_string_single(sf, trans_map))
         n_idx, n_pak = repack_idx_pak(new_subs)
@@ -345,11 +396,12 @@ def build_ffpatch(rom_path: str, lang: str):
     replacements["menu/dst_bin/us/name_dst.bin"] = localize_name_dst(
         arc.get_file("menu/dst_bin/us/name_dst.bin"), lang
     )
+    orig_cha_8bit = arc.get_file("menu/dst_bin/us/cha_make_8bit_dst.bin")
     replacements["menu/dst_bin/us/cha_make_8bit_dst.bin"] = localize_cha_make_8bit(
-        arc.get_file("menu/dst_bin/us/cha_make_8bit_dst.bin"), lang
+        orig_cha_8bit, lang
     )
     replacements["menu/dst_bin/us/cha_make_4bit_dst.bin"] = localize_cha_make_4bit(
-        arc.get_file("menu/dst_bin/us/cha_make_4bit_dst.bin"), lang
+        arc.get_file("menu/dst_bin/us/cha_make_4bit_dst.bin"), lang, clean_8bit_data=orig_cha_8bit
     )
     replacements["menu/dst_bin/us/battle_clear_dst.bin"] = localize_battle_clear(
         arc.get_file("menu/dst_bin/us/battle_clear_dst.bin"), lang
