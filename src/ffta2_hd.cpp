@@ -372,7 +372,7 @@ void hd_maybe_render_title_logo(SDL_Renderer* renderer,
     }
     SDL_FRect dst{
         bot_rect.x + (bot_rect.w - draw_w) * 0.5f,
-        (core_top + core_bot - draw_h) * 0.5f,
+        (core_top + core_bot - draw_h) * 0.5f - bot_rect.h * 0.03f,
         draw_w,
         draw_h
     };
