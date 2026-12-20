@@ -641,6 +641,434 @@ def localize_battle_clear(orig_data: bytes, lang: str) -> bytes:
     return bytes(out)
 
 
+def _decode_dst_4bpp(data: bytes):
+    h0, w, h, nf = struct.unpack_from("<HHHH", data, 0)
+    nrect, fmt = nf >> 8, nf & 0xFF
+    assert fmt == 1, f"Expected fmt=1 4bpp, got fmt={fmt}"
+    pix_off = 8 + nrect * 8
+    grid = [[0] * w for _ in range(h)]
+    for y in range(h):
+        ro = pix_off + (y * w) // 2
+        for x in range(0, w, 2):
+            b = data[ro + (x >> 1)]
+            grid[y][x] = b & 0xF
+            grid[y][x + 1] = (b >> 4) & 0xF
+    return bytearray(data), pix_off, w, h, grid
+
+
+def _encode_dst_4bpp(out: bytearray, pix_off: int, w: int, h: int, grid) -> bytes:
+    for y in range(h):
+        ro = pix_off + (y * w) // 2
+        for x in range(0, w, 2):
+            out[ro + (x >> 1)] = (grid[y][x] & 0xF) | ((grid[y][x + 1] & 0xF) << 4)
+    return bytes(out)
+
+
+def _draw_label_8conn(grid, x0, y0, w, h, text, fg_idx, bg_idx=0, outline_idx=None,
+                      shadow_idx=None, font_path=FONT_BOLD, font_size=10, align="left", y_nudge=0):
+    """Draw crisp pixel text with full 8-connected outline (matches Square Enix DST headers)."""
+    if bg_idx is not None:
+        for y in range(y0, y0 + h):
+            for x in range(x0, x0 + w):
+                grid[y][x] = bg_idx
+
+    sz = font_size
+    font = ImageFont.truetype(font_path, sz)
+    pad = 3 if outline_idx is not None else 1
+    while sz > 6:
+        bb = font.getbbox(text)
+        tw = (bb[2] - bb[0]) if bb else 0
+        if tw <= w - pad:
+            break
+        sz -= 1
+        font = ImageFont.truetype(font_path, sz)
+
+    img = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(img)
+    bb = font.getbbox(text)
+    if bb:
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        if align == "center":
+            tx = max(1, (w - tw) // 2) - bb[0]
+        elif align == "right":
+            tx = max(1, w - tw - 2) - bb[0]
+        else:
+            tx = 1 - bb[0]
+        ty = max(1 if outline_idx is not None else 0, (h - th) // 2 + y_nudge) - bb[1]
+        d.text((tx, ty), text, font=font, fill=255)
+
+    mask = [[1 if img.getpixel((x, y)) >= 100 else 0 for x in range(w)] for y in range(h)]
+
+    if outline_idx is not None:
+        for y in range(h):
+            for x in range(w):
+                if mask[y][x]:
+                    continue
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        if dx == 0 and dy == 0:
+                            continue
+                        ny, nx = y + dy, x + dx
+                        if 0 <= ny < h and 0 <= nx < w and mask[ny][nx]:
+                            grid[y0 + y][x0 + x] = outline_idx
+                            break
+                    else:
+                        continue
+                    break
+
+    if shadow_idx is not None:
+        for y in range(1, h):
+            for x in range(1, w):
+                if not mask[y][x] and mask[y - 1][x - 1]:
+                    grid[y0 + y][x0 + x] = shadow_idx
+
+    for y in range(h):
+        for x in range(w):
+            if mask[y][x]:
+                grid[y0 + y][x0 + x] = fg_idx
+
+
+def localize_win_title_dst(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/win_title_dst.bin (2bpp 256x36: all 10 major menu window headers)."""
+    is_ru = (lang == "ru")
+    out = bytearray(orig_data)
+    h0, w, h, nf = struct.unpack_from("<HHHH", out, 0)
+    nrect, fmt = nf >> 8, nf & 0xFF
+    if not (w == 256 and h == 36 and fmt == 0):
+        return orig_data
+    pix_off = 8 + nrect * 8
+
+    grid = [[0] * w for _ in range(h)]
+    for y in range(h):
+        ro = pix_off + (y * w) // 4
+        for x in range(0, w, 4):
+            b = out[ro + (x >> 2)]
+            grid[y][x] = b & 3
+            grid[y][x + 1] = (b >> 2) & 3
+            grid[y][x + 2] = (b >> 4) & 3
+            grid[y][x + 3] = (b >> 6) & 3
+
+    headers = [
+        (0,   0, 80, 12, "АУКЦИОН"   if is_ru else "АУКЦІОН"),
+        (80,  0, 72, 12, "НАСТРОЙКИ" if is_ru else "ОПЦІЇ"),
+        (152, 0, 72, 12, "СУДЬЯ"     if is_ru else "СУДДЯ"),
+        (0,  12, 64, 12, "ТАВЕРНА"   if is_ru else "ТАВЕРНА"),
+        (64, 12, 64, 12, "КЛАН"      if is_ru else "КЛАН"),
+        (128,12, 64, 12, "МАГАЗИН"   if is_ru else "КРАМНИЦЯ"),
+        (192,12, 64, 12, "ОТРЯД"     if is_ru else "ЗАГІН"),
+        (0,  24, 64, 12, "СОРТИР."   if is_ru else "СОРТУВ."),
+        (64, 24, 64, 12, "МЕНЮ"      if is_ru else "МЕНЮ"),
+        (128,24, 64, 12, "КОМАНДЫ"   if is_ru else "КОМАНДИ"),
+    ]
+    for x0, y0, rw, rh, lbl in headers:
+        _draw_label_8conn(grid, x0, y0, rw, rh, lbl, fg_idx=1, bg_idx=0, outline_idx=2,
+                          font_path=FONT_BOLD, font_size=9, align="left")
+
+    for y in range(h):
+        ro = pix_off + (y * w) // 4
+        for x in range(0, w, 4):
+            out[ro + (x >> 2)] = (
+                (grid[y][x] & 3)
+                | ((grid[y][x + 1] & 3) << 2)
+                | ((grid[y][x + 2] & 3) << 4)
+                | ((grid[y][x + 3] & 3) << 6)
+            )
+    return bytes(out)
+
+
+def localize_save_load_dst(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/Save_Load_dst.bin (128x139 4bpp: Save/Load slot card labels)."""
+    is_ru = (lang == "ru")
+    out, pix_off, w, h, grid = _decode_dst_4bpp(orig_data)
+    _draw_label_8conn(grid, 0,  68, 72, 16, "Пройдено зад." if is_ru else "Пройдено завд.",
+                      fg_idx=15, bg_idx=0, outline_idx=14, font_size=8, align="left")
+    _draw_label_8conn(grid, 0, 100, 64, 16, "Бойцов клана" if is_ru else "Бійців клану",
+                      fg_idx=15, bg_idx=0, outline_idx=14, font_size=8, align="left")
+    _draw_label_8conn(grid, 72, 68, 40, 10, "Сложн." if is_ru else "Складн.",
+                      fg_idx=9, bg_idx=0, outline_idx=10, font_size=8, align="left")
+    _draw_label_8conn(grid, 70, 84, 40, 10, "Обычн." if is_ru else "Звич.",
+                      fg_idx=5, bg_idx=0, outline_idx=2, font_size=8, align="left")
+    _draw_label_8conn(grid, 0, 116, 88, 14, "ИГРА ПРОЙДЕНА!" if is_ru else "ГРУ ПРОЙДЕНО!",
+                      fg_idx=12, bg_idx=0, outline_idx=1, font_size=8, align="left")
+    _draw_label_8conn(grid, 48, 130, 64, 6, "СЛОТ",
+                      fg_idx=7, bg_idx=0, outline_idx=None, font_size=6, align="center")
+    return _encode_dst_4bpp(out, pix_off, w, h, grid)
+
+
+def localize_shop_menu_dst(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/shop_menu_dst.bin (128x202 4bpp: Shop & Bazaar column headers)."""
+    is_ru = (lang == "ru")
+    out, pix_off, w, h, grid = _decode_dst_4bpp(orig_data)
+    items = [
+        (16,  72, 72, 16, "РАЗРЯД"  if is_ru else "РОЗРЯД",  "center"),
+        (88,  72, 40, 16, "ПРЕДМ.",                           "center"),
+        (0,   96, 72, 16, "БАЗАР",                            "left"),
+        (72,  96, 48, 16, "НАДЕТО"  if is_ru else "ОДЯГН.",  "center"),
+        (0,  112, 40, 16, "ИТОГО"   if is_ru else "РАЗОМ",   "left"),
+        (40, 112, 40, 16, "КОЛ."    if is_ru else "КІЛЬК.",  "left"),
+        (80, 112, 40, 16, "РАНГ",                             "center"),
+        (0,  128, 40, 16, "ЕСТЬ"    if is_ru else "МАЄМО",   "left"),
+        (40, 128, 40, 16, "ЦЕНА"    if is_ru else "ЦІНА",    "left"),
+    ]
+    for x0, y0, rw, rh, lbl, al in items:
+        _draw_label_8conn(grid, x0, y0, rw, rh, lbl, fg_idx=2, bg_idx=0, outline_idx=1,
+                          font_size=9, align=al)
+    return _encode_dst_4bpp(out, pix_off, w, h, grid)
+
+
+def localize_pub_pubmenu_dst(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/pub_pubmenu_dst.bin (128x223 4bpp: Pub, Quests, Rumors, Notices)."""
+    is_ru = (lang == "ru")
+    out, pix_off, w, h, grid = _decode_dst_4bpp(orig_data)
+    teal_items = [
+        (28,  24, 80, 16, "Новости"   if is_ru else "Новини",    "left"),
+        (0,   41, 80, 16, "ПОРУЧЕНИЕ" if is_ru else "ДОРУЧЕННЯ", "left"),
+        (80,  41, 40, 16, "ВЗНОС"     if is_ru else "ВНЕСОК",    "center"),
+        (0,   57, 80, 16, "Испытания" if is_ru else "Випробув.", "left"),
+        (0,   73, 80, 16, "ЗАДАНИЕ"   if is_ru else "ЗАВДАННЯ",  "left"),
+        (80,  73, 40, 16, "РАНГ",                                "center"),
+        (0,   89, 80, 16, "Слухи"     if is_ru else "Чутки",     "left"),
+        (80,  89, 40, 16, "ДНИ"       if is_ru else "ДНІ",       "center"),
+        (0,  137, 32, 16, "ДНИ"       if is_ru else "ДНІ",       "center"),
+        (56, 137, 24, 16, "Гил"       if is_ru else "Гіл",       "center"),
+    ]
+    for x0, y0, rw, rh, lbl, al in teal_items:
+        _draw_label_8conn(grid, x0, y0, rw, rh, lbl, fg_idx=2, bg_idx=0, outline_idx=1,
+                          font_size=9, align=al)
+
+    orange_items = [
+        (0,  105, 64, 16, "Адаптация"  if is_ru else "Адаптація"),
+        (64, 105, 64, 16, "Команда"),
+        (0,  121, 64, 16, "Талант"     if is_ru else "Хист"),
+        (64, 121, 64, 16, "Переговоры" if is_ru else "Переговори"),
+    ]
+    for x0, y0, rw, rh, lbl in orange_items:
+        _draw_label_8conn(grid, x0, y0, rw, rh, lbl, fg_idx=3, bg_idx=0, outline_idx=13,
+                          font_size=8, align="left")
+
+    # Bottom white bars: PAGE (x=55..88, y=185..198) & PREVIOUS/NEXT (x=32..105, y=199..212)
+    for y in range(185, 198):
+        bg_c = grid[y][25]
+        for x in range(55, 89):
+            grid[y][x] = bg_c
+    _draw_label_8conn(grid, 55, 185, 34, 13, "СТР." if is_ru else "СТОР.",
+                      fg_idx=7, bg_idx=None, outline_idx=1, font_size=8, align="center")
+
+    for y in range(199, 212):
+        bg_c = grid[y][12]
+        for x in range(30, 105):
+            grid[y][x] = bg_c
+    _draw_label_8conn(grid, 30, 199, 75, 13, "ПРЕД./СЛЕД." if is_ru else "ПОПЕР./НАСТ.",
+                      fg_idx=7, bg_idx=None, outline_idx=1, font_size=8, align="center")
+    return _encode_dst_4bpp(out, pix_off, w, h, grid)
+
+
+def localize_pub_pubmenu_2_dst(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/pub_pubmenu_2_dst.bin (512x19 4bpp: 5 metallic status pills)."""
+    is_ru = (lang == "ru")
+    out, pix_off, w, h, grid = _decode_dst_4bpp(orig_data)
+    pills = [
+        (20,  "Принято"   if is_ru else "Прийнято",  3, None),
+        (108, "Отправл."  if is_ru else "Відправл.", 13, None),
+        (196, "Готово"    if is_ru else "Виконано",  13, 8),
+        (284, "Недоступ." if is_ru else "Недоступ.", 9,  1),
+        (372, "Доступно",                            3, 10),
+    ]
+    for x0, lbl, fg, out_c in pills:
+        # Preserve metallic horizontal pill sheen by sampling clean row color at dx=22 (right of dot, left of text)
+        for y in range(2, 14):
+            row_bg = grid[y][x0 + 22]
+            for x in range(x0 + 22, x0 + 78):
+                grid[y][x] = row_bg
+        _draw_label_8conn(grid, x0 + 22, 2, 56, 12, lbl, fg_idx=fg, bg_idx=None, outline_idx=out_c,
+                          font_path=FONT_REG, font_size=8, align="center")
+    return _encode_dst_4bpp(out, pix_off, w, h, grid)
+
+
+def localize_hensei_4bit_dst(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/Hensei_4bit_dst.bin (256x58 4bpp: Unit/Party Setup badges)."""
+    is_ru = (lang == "ru")
+    out, pix_off, w, h, grid = _decode_dst_4bpp(orig_data)
+    # Keep star icon at x=0..11 untouched!
+    _draw_label_8conn(grid, 12,  0, 60, 16, "МАСТЕР" if is_ru else "МАЙСТЕР",
+                      fg_idx=9, bg_idx=0, outline_idx=8, font_size=9, align="left")
+    _draw_label_8conn(grid, 151, 0, 96, 12, "ЭФФЕКТЫ" if is_ru else "ЕФЕКТИ",
+                      fg_idx=6, bg_idx=0, outline_idx=5, font_size=9, align="left")
+    for x0 in (0, 80, 160):
+        _draw_label_8conn(grid, x0, 16, 80, 12, "УМЕНИЯ" if is_ru else "УМІННЯ",
+                          fg_idx=4, bg_idx=0, outline_idx=3, font_size=9, align="left")
+    _draw_label_8conn(grid, 0,  28, 72, 12, "КАТЕГОРИЯ" if is_ru else "КАТЕГОРІЯ",
+                      fg_idx=4, bg_idx=0, outline_idx=3, font_size=8, align="left")
+    _draw_label_8conn(grid, 72, 28, 72, 12, "ПРЕДМЕТ",
+                      fg_idx=1, bg_idx=0, outline_idx=2, font_size=9, align="left")
+    _draw_label_8conn(grid, 144,28, 72, 12, "СНАРЯЖЕНИЕ" if is_ru else "СПОРЯДЖ.",
+                      fg_idx=1, bg_idx=0, outline_idx=2, font_size=8, align="left")
+    _draw_label_8conn(grid, 216,28, 40, 11, "ЕСТЬ" if is_ru else "МАЄМО",
+                      fg_idx=1, bg_idx=0, outline_idx=2, font_size=8, align="left")
+    _draw_label_8conn(grid, 0,  40, 72, 12, "ПРОФЕССИИ" if is_ru else "ПРОФЕСІЇ",
+                      fg_idx=6, bg_idx=0, outline_idx=5, font_size=8, align="left")
+    _draw_label_8conn(grid, 72, 40, 48, 11, "НАДЕТО" if is_ru else "ОДЯГН.",
+                      fg_idx=1, bg_idx=0, outline_idx=2, font_size=8, align="left")
+    _draw_label_8conn(grid, 120,40, 48, 11, "ПРЕДМ.",
+                      fg_idx=1, bg_idx=0, outline_idx=2, font_size=8, align="left")
+    return _encode_dst_4bpp(out, pix_off, w, h, grid)
+
+
+def localize_quest_dst(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/quest_dst.bin (128x266 4bpp: Law, Bonus!, Results, Level Up!)."""
+    is_ru = (lang == "ru")
+    out, pix_off, w, h, grid = _decode_dst_4bpp(orig_data)
+
+    # Dynamically sample most-frequent outline & fill indices in [63] Law (64,116,54,22) and [64] Bonus! (0,162,83,21)
+    for rx, ry, rw, rh, lbl, fsz in [
+        (64, 116, 54, 22, "Закон",  13),
+        (0,  162, 83, 21, "Бонус!", 13),
+    ]:
+        freq = {}
+        for y in range(ry, ry + rh):
+            for x in range(rx, rx + rw):
+                v = grid[y][x]
+                if v != 0:
+                    freq[v] = freq.get(v, 0) + 1
+        top2 = sorted(freq.items(), key=lambda kv: -kv[1])
+        out_c = top2[0][0] if len(top2) >= 1 else 2
+        fg_c = top2[1][0] if len(top2) >= 2 else 1
+        _draw_label_8conn(grid, rx, ry, rw, rh, lbl, fg_idx=fg_c, bg_idx=0, outline_idx=out_c,
+                          font_size=fsz, align="center")
+
+    traits = [
+        (0,  203, 56, 16, "Команда"),
+        (56, 203, 56, 16, "Адаптация"  if is_ru else "Адаптація"),
+        (0,  219, 56, 16, "Переговоры" if is_ru else "Переговори"),
+        (56, 219, 56, 16, "Талант"     if is_ru else "Хист"),
+    ]
+    for rx, ry, rw, rh, lbl in traits:
+        _draw_label_8conn(grid, rx, ry, rw, rh, lbl, fg_idx=13, bg_idx=0, outline_idx=1,
+                          font_path=FONT_REG, font_size=8, align="left")
+
+    # RESULTS bar (18,235,94,14): preserve outer teal frame, clear interior (21..108, 237..247)
+    for y in range(237, 247):
+        for x in range(21, 109):
+            grid[y][x] = 13
+    _draw_label_8conn(grid, 21, 236, 88, 12, "РЕЗУЛЬТАТЫ" if is_ru else "ПІДСУМКИ",
+                      fg_idx=11, bg_idx=None, outline_idx=10, font_size=9, align="center")
+
+    # LEVEL UP! (22,251,61,10)
+    _draw_label_8conn(grid, 22, 251, 61, 10, "НОВ. УРОВ.!" if is_ru else "НОВ. РІВ.!",
+                      fg_idx=8, bg_idx=0, outline_idx=1, font_size=7, align="center")
+    return _encode_dst_4bpp(out, pix_off, w, h, grid)
+
+
+def localize_report_dst(orig_4bit: bytes, orig_8bit: bytes, lang: str):
+    """Localize report_4bit_dst.bin + report_8bit_dst.bin ('О'+'ТЧЁТ ...' in RU, 'З'+'ВІТ ...' in UK)."""
+    is_ru = (lang == "ru")
+    # 1. report_4bit
+    out4, pix4, w4, h4, g4 = _decode_dst_4bpp(orig_4bit)
+    rows4 = [
+        (16,  88, 112, 16, "ТЧЁТ О ЗАДАНИИ" if is_ru else "ВІТ ПРО ЗАВДАННЯ"),
+        (0,  120, 128, 16, "ТЧЁТ ПОРУЧЕНИЯ" if is_ru else "ВІТ ДОРУЧЕННЯ"),
+        (0,  136, 104, 16, "ТЧЁТ ХРОНИКИ"   if is_ru else "ВІТ ХРОНІКИ"),
+    ]
+    for rx, ry, rw, rh, lbl in rows4:
+        _draw_label_8conn(g4, rx, ry, rw, rh, lbl, fg_idx=2, bg_idx=0, outline_idx=None,
+                          shadow_idx=1, font_size=11, align="left")
+    res4 = _encode_dst_4bpp(out4, pix4, w4, h4, g4)
+
+    # 2. report_8bit (64x23 fmt=5 A5I3: drop-caps Q, T, D -> О in RU / З in UK)
+    out8 = bytearray(orig_8bit)
+    h08, w8, h8, nf8 = struct.unpack_from("<HHHH", out8, 0)
+    nr8, fmt8 = nf8 >> 8, nf8 & 0xFF
+    if w8 == 64 and h8 == 23 and fmt8 == 5:
+        pix8 = 8 + nr8 * 8
+        cap = "О" if is_ru else "З"
+        for rx, ry, rw, rh in [(0, 0, 20, 23), (20, 0, 21, 21), (41, 0, 18, 21)]:
+            for y in range(ry, ry + rh):
+                for x in range(rx, rx + rw):
+                    out8[pix8 + y * w8 + x] = 7  # transparent A5I3 byte
+            font = ImageFont.truetype(FONT_BOLD, 16)
+            img = Image.new("L", (rw, rh), 0)
+            d = ImageDraw.Draw(img)
+            bb = font.getbbox(cap)
+            if bb:
+                tw, th = bb[2] - bb[0], bb[3] - bb[1]
+                d.text(((rw - tw) // 2 - bb[0], (rh - th) // 2 - bb[1]), cap, font=font, fill=255)
+            mask = [[1 if img.getpixel((x, y)) >= 115 else 0 for x in range(rw)] for y in range(rh)]
+            out_m = [[0] * rw for _ in range(rh)]
+            for y in range(rh):
+                for x in range(rw):
+                    if mask[y][x]:
+                        continue
+                    for dy in (-1, 0, 1):
+                        for dx in (-1, 0, 1):
+                            if 0 <= y + dy < rh and 0 <= x + dx < rw and mask[y + dy][x + dx]:
+                                out_m[y][x] = 1
+                                break
+                        if out_m[y][x]:
+                            break
+            for y in range(rh):
+                for x in range(rw):
+                    off = pix8 + (ry + y) * w8 + (rx + x)
+                    if mask[y][x]:
+                        out8[off] = 254  # cream interior
+                    elif out_m[y][x]:
+                        out8[off] = 248  # dark brown outline
+                    else:
+                        for dy in (-1, 0, 1):
+                            for dx in (-1, 0, 1):
+                                if 0 <= y + dy < rh and 0 <= x + dx < rw and out_m[y + dy][x + dx]:
+                                    out8[off] = 72  # soft outer glow
+                                    break
+                            if out8[off] == 72:
+                                break
+    return res4, bytes(out8)
+
+
+def localize_auc_foundation_dst(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/auc_foundation_4bit_dst.bin (128x140 4bpp: Auction House UI)."""
+    is_ru = (lang == "ru")
+    out, pix_off, w, h, grid = _decode_dst_4bpp(orig_data)
+    _draw_label_8conn(grid, 0,   0, 32,  9, "БОНУС",
+                      fg_idx=6, bg_idx=0, outline_idx=1, font_size=7, align="center")
+    _draw_label_8conn(grid, 15, 48, 72, 16, "Взнос:" if is_ru else "Внесок:",
+                      fg_idx=7, bg_idx=0, outline_idx=None, font_size=9, align="center")
+    _draw_label_8conn(grid, 87, 48, 40, 16, "ПРИЗЫ" if is_ru else "ПРИЗИ",
+                      fg_idx=8, bg_idx=0, outline_idx=7, font_size=8, align="center")
+    _draw_label_8conn(grid, 0,  65, 40, 16, "ЗОНА",
+                      fg_idx=2, bg_idx=0, outline_idx=7, font_size=9, align="left")
+    _draw_label_8conn(grid, 40, 65, 40, 16, "ЖЕТОНЫ" if is_ru else "ЖЕТОНИ",
+                      fg_idx=2, bg_idx=0, outline_idx=7, font_size=7, align="left")
+    _draw_label_8conn(grid, 76, 97, 40, 11, "ЕСТЬ" if is_ru else "МАЄМО",
+                      fg_idx=2, bg_idx=0, outline_idx=7, font_size=8, align="center")
+    _draw_label_8conn(grid, 0, 109, 96, 11, "РЕКОРДЫ АУКЦИОНА" if is_ru else "РЕКОРДИ АУКЦІОНУ",
+                      fg_idx=8, bg_idx=0, outline_idx=7, font_size=8, align="left")
+    return _encode_dst_4bpp(out, pix_off, w, h, grid)
+
+
+def localize_bt_status_and_signal(orig_bt: bytes, orig_sig: bytes, lang: str):
+    """Localize bt_battle_status_dst.bin & com_signal_dst.bin."""
+    is_ru = (lang == "ru")
+    out_b, pix_b, wb, hb, gb = _decode_dst_4bpp(orig_bt)
+    _draw_label_8conn(gb, 0,  56, 40, 16, "Бойцы" if is_ru else "Бійці",
+                      fg_idx=2, bg_idx=0, outline_idx=4, font_size=9, align="left")
+    _draw_label_8conn(gb, 0, 112, 20, 11, "очк.",
+                      fg_idx=15, bg_idx=0, outline_idx=12, font_size=7, align="center")
+    _draw_label_8conn(gb, 0, 123, 63,  9, "ЦЕЛЬ"  if is_ru else "ЦІЛЬ",
+                      fg_idx=9, bg_idx=0, outline_idx=8, font_size=7, align="right")
+    _draw_label_8conn(gb, 0, 132, 63,  9, "ГОСТЬ" if is_ru else "ГІСТЬ",
+                      fg_idx=12, bg_idx=0, outline_idx=11, font_size=7, align="right")
+    res_b = _encode_dst_4bpp(out_b, pix_b, wb, hb, gb)
+
+    out_s, pix_s, ws, hs, gs = _decode_dst_4bpp(orig_sig)
+    _draw_label_8conn(gs, 0, 53, 24, 11, "Гил" if is_ru else "Гіл",
+                      fg_idx=5, bg_idx=0, outline_idx=4, font_size=8, align="center")
+    _draw_label_8conn(gs, 0, 64, 24, 11, "Гил" if is_ru else "Гіл",
+                      fg_idx=15, bg_idx=0, outline_idx=14, font_size=8, align="center")
+    _draw_label_8conn(gs, 0, 85, 32,  8, "ИТОГО" if is_ru else "РАЗОМ",
+                      fg_idx=15, bg_idx=0, outline_idx=14, font_size=7, align="center")
+    res_s = _encode_dst_4bpp(out_s, pix_s, ws, hs, gs)
+    return res_b, res_s
+
+
 if __name__ == "__main__":
     import ndspy.rom
     rom = ndspy.rom.NintendoDSRom.fromFile(r"D:\Games\Emu\NDS\Final Fantasy Tactics A2 - Grimoire of the Rift (US).nds")

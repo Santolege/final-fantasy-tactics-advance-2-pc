@@ -38,9 +38,9 @@
   - Scrub frame-by-frame using `Left / Right`, `A / D`, Mouse Wheel, or clicking/dragging on the filmstrip, then press `Enter` or double-click to resume instantly from any moment.
 - **Full Russian & Ukrainian Localization [`F7`]**
   - Translates **all 33,198 in-game strings** (`JD_message_0`, `ev_msg0`, `JH_questtext_0`, `JH_uwasatext_0`, `JH_freepapermes_0`: story dialogues, 300+ quests, menus, items, jobs, abilities, laws, rumors, and notices) into both Russian and Ukrainian.
-  - Localizes **in-game menu graphics** (`nc.pak`: all 56 job name badges, status labels, clan & talents screen, auction UI, and law/privilege banners).
-  - Injects a custom 2bpp pixel-art Cyrillic font (`UseMoji_image.bin` + `FontWidthTable.bin`) supporting all 74 Russian and Ukrainian letters (`А–Я`, `Ё`, `Є`, `І`, `Ї`, `Ґ`) while preserving full Latin support.
-  - Compact in-memory `.ffpatch` files (`translations/ffta2_ru.ffpatch`, `translations/ffta2_uk.ffpatch`) patch the cartridge in RAM without modifying your original `.nds` ROM on disk.
+  - Localizes **all in-game menu & UI graphics** (`nc.pak` + all 17 US `dst_bin` sprite sheets: title & difficulty screen, name entry & Summer Vacation quiz notebook, all 10 window headers, all 56 job badges, save/load cards, shop & bazaar, pub/quests/rumors/notices & status pills, unit setup, quest results, chronicles/reports, auction UI, and battle status/clear banners).
+  - Injects a hand-crafted 1px-stroke 2bpp pixel-art Cyrillic font (`UseMoji_image.bin` + `FontWidthTable.bin`) supporting all 74 Russian and Ukrainian letters (`А–Я`, `Ё`, `Є`, `І`, `Ї`, `Ґ`) with uniform metrics matching FFTA2's native Latin glyphs.
+  - Compact in-memory `.ffpatch` files (`translations/ffta2_en.ffpatch`, `ffta2_ru.ffpatch`, `ffta2_uk.ffpatch`) patch the cartridge in RAM and support **instant on-the-fly language switching (`F7`)** without modifying your original `.nds` ROM on disk.
   - Full PC overlay UI localization (Menu, Rewind Filmstrip, Cheats, Controls, HD Settings) in **English**, **Русский**, and **Українська**.
 - **Built-in Action Replay DS Cheat Manager [`F5`]**
   - Full Action Replay DS opcode interpreter with 10 verified presets for the US version (`A6FE`): Infinite Gil, 9,999 CP, Max HP/MP (999) for all clan members, Max Clan Talents, Master All Jobs & Abilities, Infinite Item Usage, Max Item Quantity x99, and All Equipment/Loot x99.
@@ -60,7 +60,7 @@
 1. Download the latest archive from **[Releases](../../releases)** and extract it anywhere.
 2. Place your legal cartridge dump `Final Fantasy Tactics A2 - Grimoire of the Rift (US).nds` next to `Final Fantasy Tactics Advance 2 PC.exe` (or inside a `rom/` subfolder, or in `D:\Games\Emu\NDS\`).
 3. Double-click **`Final Fantasy Tactics Advance 2 PC.exe`** to launch directly into the game (no Nintendo DS BIOS/firmware dumps required).
-4. Press **`F7`** to cycle language (`English` / `Русский` / `Українська`). Your choice is saved to `ffta2_lang.cfg` (restart the game to apply a newly selected in-game ROM translation patch).
+4. Press **`F7`** (or open the **`Esc` / `F10`** menu) at any time to switch language on the fly (`English` / `Русский` / `Українська`). Your choice is saved to `ffta2_lang.cfg`.
 
 ---
 
@@ -77,9 +77,9 @@
 | **Time Rewind (PS5 100s Filmstrip)** | **`F6`** (or **`Backspace`**) |
 | **Cheat Manager (Action Replay DS)** | **`F5`** |
 | **Cycle HD Graphics Mode** | **`F4`** |
-| **Switch Language (EN / RU / UK)** | **`F7`** |
-| **PC Port Menu** | **`F10`** (or click `F10 MENU` in top-right) |
-| **Quick Save / Quick Load** | **`F1`** / **`F2`** |
+| **Switch Language Live (EN / RU / UK)** | **`F7`** |
+| **PC Port Menu** | **`Esc`** or **`F10`** (or click `MENU` in top-right) |
+| **Quick Save / Quick Load / Switch Slot (1–9)** | **`F1`** / **`F2`** / **`F3`** |
 | **Toggle Fullscreen** | **`F11`** |
 
 ---

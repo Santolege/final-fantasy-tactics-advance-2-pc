@@ -12,6 +12,10 @@ from tools_build_cyrillic_font import build_cyrillic_font, CYRILLIC_ENCODE
 from tools_translate_graphics import (
     localize_nc_pak, localize_title_dst, localize_name_dst,
     localize_cha_make_8bit, localize_cha_make_4bit, localize_battle_clear,
+    localize_win_title_dst, localize_save_load_dst, localize_shop_menu_dst,
+    localize_pub_pubmenu_dst, localize_pub_pubmenu_2_dst, localize_hensei_4bit_dst,
+    localize_quest_dst, localize_report_dst, localize_auc_foundation_dst,
+    localize_bt_status_and_signal,
 )
 
 ROM_PATH = r"D:\Games\Emu\NDS\Final Fantasy Tactics A2 - Grimoire of the Rift (US).nds"
@@ -42,7 +46,7 @@ ENCODE_MAP = {
     "'": 0x83, "’": 0x83, "‘": 0x83,
     '"': 0x84, "“": 0x84, "”": 0x84,
     "(": 0x86, ")": 0x87, "[": 0x88, "]": 0x89, "{": 0x8A, "}": 0x8B,
-    "|": 0x8C, "-": 0x8D, "–": 0x8D, "—": 0x8F,
+    "|": 0x8C, "-": 0x8D, "–": 0x8D, "—": 0x8F, "\u30FC": 0x8F,
     "«": 0x90, "»": 0x91, "·": 0x92, "•": 0x92, "°": 0x95,
     "♪": 0x98, "↓": 0x99, "←": 0x9A, "↑": 0x9B, "→": 0x9C,
     "™": 0x9D, "®": 0x9E, "©": 0x9F,
@@ -156,19 +160,24 @@ def count_max_lines(encoded: bytes) -> int:
 REP_HALLUC_RE = re.compile(r"(.)\1{5,}")
 
 
-def sanitize_translation(en: str, tr: str, lang: str) -> str:
+def sanitize_translation(en: str, tr: str, lang: str, allow_wrap: bool = True) -> str:
     """Prevent ARM9 dialogue buffer overflows from MT hallucinations or overly long single lines."""
-    if "AAAAA" in en:
+    if "AAAA" in en:
         return en
     if en.startswith("Mmmmm...\nDone. I got nothing."):
         return ("Хм-м...\nГотово. Ничего не придумал.\\cC2:00\\\\end\\"
-                if lang == "ru" else "Хм-м...\nГотово. Нічого не вигадав.\\cC2:00\\\\end\\")
+                if lang == "ru" else "Хм-м...\nГотово. Нічого не спадає на думку.\\cC2:00\\\\end\\")
     if en == "Class dismissed!\\cC2:00\\\\end\\":
         return ("Урок окончен!\\cC2:00\\\\end\\"
                 if lang == "ru" else "Урок закінчено!\\cC2:00\\\\end\\")
     # 1. Collapse any hallucinated character repetition (>= 6 identical chars not in EN)
     if REP_HALLUC_RE.search(tr) and not REP_HALLUC_RE.search(en):
         tr = REP_HALLUC_RE.sub(lambda m: m.group(1) * 3, tr)
+    # Never inject \n into single-line UI tables (where has_lines is False)!
+    if not allow_wrap:
+        if "\n" not in en and "\n" in tr:
+            tr = " ".join(tr.split())
+        return tr
     # 2. Wrap any single line longer than 42 visible chars (outside control tags)
     #    so FFTA2's fixed-size ARM9 line buffer NEVER overflows!
     if max((len(x) for x in tr.split("\n")), default=0) > 48:
@@ -224,7 +233,7 @@ def rebuild_string_table(orig_sf: bytes, trans_map: dict, align16: bool = True,
             tr = overrides[i]
         else:
             en = decode_str(orig_sf[so:so + sl])
-            tr = sanitize_translation(en, trans_map.get(en, en), lang)
+            tr = sanitize_translation(en, trans_map.get(en, en), lang, allow_wrap=has_lines)
         enc = encode_ffta2_str(tr)
         lines = max(1, count_max_lines(enc)) if has_lines else 0
         encoded_list.append((enc, lines))
@@ -335,10 +344,14 @@ def get_jd_message_overrides(lang: str) -> dict:
 
 
 def build_ffpatch(rom_path: str, lang: str):
-    trans_path = os.path.join(TRANS_DIR, f"strings_{lang}.json")
-    assert os.path.exists(trans_path), f"Missing {trans_path}"
-    trans_map = json.load(open(trans_path, encoding="utf-8"))
-    print(f"[{lang}] Loaded {len(trans_map)} translated strings", flush=True)
+    trans_map = {}
+    if lang != "en":
+        trans_path = os.path.join(TRANS_DIR, f"strings_{lang}.json")
+        assert os.path.exists(trans_path), f"Missing {trans_path}"
+        trans_map = json.load(open(trans_path, encoding="utf-8"))
+        print(f"[{lang}] Loaded {len(trans_map)} translated strings", flush=True)
+    else:
+        print("[en] Building Cyrillic-font-capable English patch ( identical pc.bin layout for live F7 hot-swap! )", flush=True)
 
     rom = ndspy.rom.NintendoDSRom.fromFile(rom_path)
     orig_pc_idx = rom.getFileByName("master/pc.idx")
@@ -349,7 +362,7 @@ def build_ffpatch(rom_path: str, lang: str):
     # so untouched entries emit tiny 13-byte op=0 copy commands!
     replacements = {}  # name -> new_bytes
 
-    # 1. Cyrillic Font (UseMoji_image.bin & FontWidthTable.bin)
+    # 1. Cyrillic+Latin Unified Font (UseMoji_image.bin & FontWidthTable.bin) — included for ALL languages (en, ru, uk)!
     new_font_img, new_font_wtab, _ = build_cyrillic_font(
         arc.get_file("menu/font/UseMoji_image.bin"),
         arc.get_file("menu/font/FontWidthTable.bin"),
@@ -357,56 +370,95 @@ def build_ffpatch(rom_path: str, lang: str):
     replacements["menu/font/UseMoji_image.bin"] = new_font_img
     replacements["menu/font/FontWidthTable.bin"] = new_font_wtab
 
-    # 2. All 5 Text Archives (33,198 strings!)
-    jd_overrides = get_jd_message_overrides(lang)
-    for idx_n, pak_n, is_tbl in [
-        ("system/rom/JD_message_rom_0.idx", "system/rom/JD_message_0.pak", True),
-        ("event/rom/ev_msg0_rom.idx", "event/rom/ev_msg0.pak", True),
-        ("system/rom/JH_questtext_rom_0.idx", "system/rom/JH_questtext_0.pak", False),
-        ("system/rom/JH_uwasatext_rom_0.idx", "system/rom/JH_uwasatext_0.pak", False),
-        ("system/rom/JH_freepapermes_rom_0.idx", "system/rom/JH_freepapermes_0.pak", False),
-    ]:
-        subs = unpack_idx_pak(arc.get_file(idx_n), arc.get_file(pak_n))
-        new_subs = []
-        is_jd = (pak_n == "system/rom/JD_message_0.pak")
-        for sf_idx, sf in enumerate(subs):
-            if sf is None:
-                new_subs.append(None)
-            elif is_tbl:
-                ov = jd_overrides.get(sf_idx) if is_jd else None
-                new_subs.append(rebuild_string_table(sf, trans_map, align16=True, overrides=ov, lang=lang))
-            else:
-                new_subs.append(rebuild_string_single(sf, trans_map))
-        n_idx, n_pak = repack_idx_pak(new_subs)
-        replacements[idx_n] = n_idx
-        replacements[pak_n] = n_pak
-        print(f"[{lang}] Repacked {pak_n}: {len(n_pak)} bytes", flush=True)
+    if lang != "en":
+        # 2. All 5 Text Archives (33,198 strings!)
+        jd_overrides = get_jd_message_overrides(lang)
+        for idx_n, pak_n, is_tbl in [
+            ("system/rom/JD_message_rom_0.idx", "system/rom/JD_message_0.pak", True),
+            ("event/rom/ev_msg0_rom.idx", "event/rom/ev_msg0.pak", True),
+            ("system/rom/JH_questtext_rom_0.idx", "system/rom/JH_questtext_0.pak", False),
+            ("system/rom/JH_uwasatext_rom_0.idx", "system/rom/JH_uwasatext_0.pak", False),
+            ("system/rom/JH_freepapermes_rom_0.idx", "system/rom/JH_freepapermes_0.pak", False),
+        ]:
+            subs = unpack_idx_pak(arc.get_file(idx_n), arc.get_file(pak_n))
+            new_subs = []
+            is_jd = (pak_n == "system/rom/JD_message_0.pak")
+            for sf_idx, sf in enumerate(subs):
+                if sf is None:
+                    new_subs.append(None)
+                elif is_tbl:
+                    ov = jd_overrides.get(sf_idx) if is_jd else None
+                    new_subs.append(rebuild_string_table(sf, trans_map, align16=True, overrides=ov, lang=lang))
+                else:
+                    new_subs.append(rebuild_string_single(sf, trans_map))
+            n_idx, n_pak = repack_idx_pak(new_subs)
+            replacements[idx_n] = n_idx
+            replacements[pak_n] = n_pak
+            print(f"[{lang}] Repacked {pak_n}: {len(n_pak)} bytes", flush=True)
 
-    # 3. Menu & UI Graphics (nc.pak + title_2_dst.bin + name_dst.bin)
-    nc_subs = unpack_idx_pak(arc.get_file("menu/nc_rom/us/nc_rom.idx"), arc.get_file("menu/nc_rom/us/nc.pak"))
-    loc_nc_subs = localize_nc_pak(nc_subs, lang)
-    n_nc_idx, n_nc_pak = repack_idx_pak(loc_nc_subs)
-    replacements["menu/nc_rom/us/nc_rom.idx"] = n_nc_idx
-    replacements["menu/nc_rom/us/nc.pak"] = n_nc_pak
-    print(f"[{lang}] Repacked localized menu graphics nc.pak: {len(n_nc_pak)} bytes", flush=True)
+        # 3. All Menu & UI Graphics (nc.pak + all 17 localized US DST sprite sheets!)
+        nc_subs = unpack_idx_pak(arc.get_file("menu/nc_rom/us/nc_rom.idx"), arc.get_file("menu/nc_rom/us/nc.pak"))
+        loc_nc_subs = localize_nc_pak(nc_subs, lang)
+        n_nc_idx, n_nc_pak = repack_idx_pak(loc_nc_subs)
+        replacements["menu/nc_rom/us/nc_rom.idx"] = n_nc_idx
+        replacements["menu/nc_rom/us/nc.pak"] = n_nc_pak
+        print(f"[{lang}] Repacked localized menu graphics nc.pak: {len(n_nc_pak)} bytes", flush=True)
 
-    replacements["menu/dst_bin/us/title_2_dst.bin"] = localize_title_dst(
-        arc.get_file("menu/dst_bin/us/title_2_dst.bin"), lang
-    )
-    replacements["menu/dst_bin/us/name_dst.bin"] = localize_name_dst(
-        arc.get_file("menu/dst_bin/us/name_dst.bin"), lang
-    )
-    orig_cha_8bit = arc.get_file("menu/dst_bin/us/cha_make_8bit_dst.bin")
-    replacements["menu/dst_bin/us/cha_make_8bit_dst.bin"] = localize_cha_make_8bit(
-        orig_cha_8bit, lang
-    )
-    replacements["menu/dst_bin/us/cha_make_4bit_dst.bin"] = localize_cha_make_4bit(
-        arc.get_file("menu/dst_bin/us/cha_make_4bit_dst.bin"), lang, clean_8bit_data=orig_cha_8bit
-    )
-    replacements["menu/dst_bin/us/battle_clear_dst.bin"] = localize_battle_clear(
-        arc.get_file("menu/dst_bin/us/battle_clear_dst.bin"), lang
-    )
-    print(f"[{lang}] Localized title_2, name, cha_make_8bit, cha_make_4bit, battle_clear", flush=True)
+        replacements["menu/dst_bin/us/title_2_dst.bin"] = localize_title_dst(
+            arc.get_file("menu/dst_bin/us/title_2_dst.bin"), lang
+        )
+        replacements["menu/dst_bin/us/name_dst.bin"] = localize_name_dst(
+            arc.get_file("menu/dst_bin/us/name_dst.bin"), lang
+        )
+        orig_cha_8bit = arc.get_file("menu/dst_bin/us/cha_make_8bit_dst.bin")
+        replacements["menu/dst_bin/us/cha_make_8bit_dst.bin"] = localize_cha_make_8bit(
+            orig_cha_8bit, lang
+        )
+        replacements["menu/dst_bin/us/cha_make_4bit_dst.bin"] = localize_cha_make_4bit(
+            arc.get_file("menu/dst_bin/us/cha_make_4bit_dst.bin"), lang, clean_8bit_data=orig_cha_8bit
+        )
+        replacements["menu/dst_bin/us/battle_clear_dst.bin"] = localize_battle_clear(
+            arc.get_file("menu/dst_bin/us/battle_clear_dst.bin"), lang
+        )
+        replacements["menu/dst_bin/us/win_title_dst.bin"] = localize_win_title_dst(
+            arc.get_file("menu/dst_bin/us/win_title_dst.bin"), lang
+        )
+        replacements["menu/dst_bin/us/Save_Load_dst.bin"] = localize_save_load_dst(
+            arc.get_file("menu/dst_bin/us/Save_Load_dst.bin"), lang
+        )
+        replacements["menu/dst_bin/us/shop_menu_dst.bin"] = localize_shop_menu_dst(
+            arc.get_file("menu/dst_bin/us/shop_menu_dst.bin"), lang
+        )
+        replacements["menu/dst_bin/us/pub_pubmenu_dst.bin"] = localize_pub_pubmenu_dst(
+            arc.get_file("menu/dst_bin/us/pub_pubmenu_dst.bin"), lang
+        )
+        replacements["menu/dst_bin/us/pub_pubmenu_2_dst.bin"] = localize_pub_pubmenu_2_dst(
+            arc.get_file("menu/dst_bin/us/pub_pubmenu_2_dst.bin"), lang
+        )
+        replacements["menu/dst_bin/us/Hensei_4bit_dst.bin"] = localize_hensei_4bit_dst(
+            arc.get_file("menu/dst_bin/us/Hensei_4bit_dst.bin"), lang
+        )
+        replacements["menu/dst_bin/us/quest_dst.bin"] = localize_quest_dst(
+            arc.get_file("menu/dst_bin/us/quest_dst.bin"), lang
+        )
+        rep4, rep8 = localize_report_dst(
+            arc.get_file("menu/dst_bin/us/report_4bit_dst.bin"),
+            arc.get_file("menu/dst_bin/us/report_8bit_dst.bin"),
+            lang,
+        )
+        replacements["menu/dst_bin/us/report_4bit_dst.bin"] = rep4
+        replacements["menu/dst_bin/us/report_8bit_dst.bin"] = rep8
+        replacements["menu/dst_bin/us/auc_foundation_4bit_dst.bin"] = localize_auc_foundation_dst(
+            arc.get_file("menu/dst_bin/us/auc_foundation_4bit_dst.bin"), lang
+        )
+        bt_st, com_sg = localize_bt_status_and_signal(
+            arc.get_file("menu/dst_bin/us/bt_battle_status_dst.bin"),
+            arc.get_file("menu/dst_bin/us/com_signal_dst.bin"),
+            lang,
+        )
+        replacements["menu/dst_bin/us/bt_battle_status_dst.bin"] = bt_st
+        replacements["menu/dst_bin/us/com_signal_dst.bin"] = com_sg
+        print(f"[{lang}] Localized all 17 US DST UI sprite sheets!", flush=True)
 
     # Map replacements to (fid, list_idx_or_None)
     rep_by_slot = {}
@@ -505,9 +557,14 @@ def build_ffpatch(rom_path: str, lang: str):
                 f.write(zraw)
 
     size_mb = os.path.getsize(out_path) / (1024 * 1024)
-    print(f"[{lang}] WROTE {out_path} ({size_mb:.2f} MB, {len(ops)} ops, new pc.bin={cur_bin_off} bytes)", flush=True)
+    # Keep root translations/ in sync with dist/translations/
+    root_copy = os.path.join(TRANS_DIR, f"ffta2_{lang}.ffpatch")
+    if os.path.abspath(root_copy) != os.path.abspath(out_path):
+        import shutil
+        shutil.copy2(out_path, root_copy)
+    print(f"[{lang}] WROTE {out_path} & {root_copy} ({size_mb:.2f} MB, {len(ops)} ops, new pc.bin={cur_bin_off} bytes)", flush=True)
 
 
 if __name__ == "__main__":
-    for lang in sys.argv[1:] or ["ru", "uk"]:
+    for lang in sys.argv[1:] or ["en", "ru", "uk"]:
         build_ffpatch(ROM_PATH, lang)

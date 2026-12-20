@@ -8,49 +8,108 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <unordered_map>
 
 namespace ffta2 {
 
 namespace {
 
+struct OpSpan {
+    uint32_t off;
+    uint32_t len;
+};
+
 std::vector<uint8_t> g_orig_rom;
 std::vector<uint8_t> g_active_pc_idx;
+std::vector<uint8_t> g_active_pc_bin;
+std::vector<OpSpan>  g_active_ops;
 
-void patch_ram_pc_idx(const std::vector<uint8_t>& old_idx, const std::vector<uint8_t>& new_idx) {
-    if (old_idx.size() < 64 || old_idx.size() != new_idx.size()) return;
-    // Scan ARM9 4 MB Main RAM (0x02000000..0x023FFFFF) at 4-byte alignment for FFTA2's cached pc.idx!
-    const uint32_t sig0 = static_cast<uint32_t>(old_idx[0]) | (static_cast<uint32_t>(old_idx[1]) << 8) |
-                          (static_cast<uint32_t>(old_idx[2]) << 16) | (static_cast<uint32_t>(old_idx[3]) << 24);
-    const uint32_t sig1 = static_cast<uint32_t>(old_idx[8]) | (static_cast<uint32_t>(old_idx[9]) << 8) |
-                          (static_cast<uint32_t>(old_idx[10]) << 16) | (static_cast<uint32_t>(old_idx[11]) << 24);
-    const uint32_t limit = 0x02400000u - static_cast<uint32_t>(old_idx.size());
-    for (uint32_t addr = 0x02000000u; addr < limit; addr += 4u) {
-        const uint32_t w0 = static_cast<uint32_t>(bus_debug_read8(0, addr)) |
-                            (static_cast<uint32_t>(bus_debug_read8(0, addr + 1)) << 8) |
-                            (static_cast<uint32_t>(bus_debug_read8(0, addr + 2)) << 16) |
-                            (static_cast<uint32_t>(bus_debug_read8(0, addr + 3)) << 24);
-        if (w0 != sig0) continue;
-        const uint32_t w2 = static_cast<uint32_t>(bus_debug_read8(0, addr + 8)) |
-                            (static_cast<uint32_t>(bus_debug_read8(0, addr + 9)) << 8) |
-                            (static_cast<uint32_t>(bus_debug_read8(0, addr + 10)) << 16) |
-                            (static_cast<uint32_t>(bus_debug_read8(0, addr + 11)) << 24);
-        if (w2 != sig1) continue;
-        bool match = true;
-        for (size_t k = 0; k < 64; ++k) {
-            if (bus_debug_read8(0, addr + static_cast<uint32_t>(k)) != old_idx[k]) {
-                match = false;
+uint64_t rd_ram_u64(uint32_t addr) {
+    uint64_t v = 0;
+    for (uint32_t i = 0; i < 8; ++i) {
+        v |= static_cast<uint64_t>(bus_debug_read8(0, addr + i)) << (i * 8);
+    }
+    return v;
+}
+
+uint64_t rd_buf_u64(const uint8_t* p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; ++i) {
+        v |= static_cast<uint64_t>(p[i]) << (i * 8);
+    }
+    return v;
+}
+
+void hot_patch_ram_buffers(const std::vector<uint8_t>& old_idx,
+                           const std::vector<uint8_t>& new_idx,
+                           const std::vector<uint8_t>& old_bin,
+                           const std::vector<OpSpan>& old_ops,
+                           const std::vector<uint8_t>& new_bin,
+                           const std::vector<OpSpan>& new_ops) {
+    struct SwapPair {
+        const uint8_t* old_ptr;
+        const uint8_t* new_ptr;
+        uint32_t len;
+        int id;
+    };
+    std::vector<SwapPair> pairs;
+    if (old_idx.size() >= 64 && old_idx.size() == new_idx.size() && old_idx != new_idx) {
+        pairs.push_back({old_idx.data(), new_idx.data(), static_cast<uint32_t>(old_idx.size()), -1});
+    }
+    if (old_ops.size() == new_ops.size()) {
+        for (size_t i = 0; i < old_ops.size(); ++i) {
+            const auto& a = old_ops[i];
+            const auto& b = new_ops[i];
+            if (a.len >= 64 && a.len == b.len &&
+                a.off + a.len <= old_bin.size() && b.off + b.len <= new_bin.size()) {
+                const uint8_t* pa = old_bin.data() + a.off;
+                const uint8_t* pb = new_bin.data() + b.off;
+                if (std::memcmp(pa, pb, a.len) != 0) {
+                    pairs.push_back({pa, pb, a.len, static_cast<int>(i)});
+                }
+            }
+        }
+    }
+    if (pairs.empty()) return;
+
+    std::unordered_map<uint64_t, std::vector<size_t>> sig_map;
+    sig_map.reserve(pairs.size() * 2);
+    for (size_t i = 0; i < pairs.size(); ++i) {
+        sig_map[rd_buf_u64(pairs[i].old_ptr)].push_back(i);
+    }
+
+    // Single fast pass over ARM9 4 MB Main RAM (0x02000000..0x023FFFFF)
+    size_t swapped_count = 0;
+    for (uint32_t addr = 0x02000000u; addr <= 0x02400000u - 64u; addr += 4u) {
+        const uint64_t w = rd_ram_u64(addr);
+        auto it = sig_map.find(w);
+        if (it == sig_map.end()) continue;
+        for (size_t pidx : it->second) {
+            const auto& sp = pairs[pidx];
+            if (addr + sp.len > 0x02400000u) continue;
+            // Quick check tail 8 bytes + midpoint before full verification
+            if (rd_ram_u64(addr + sp.len - 8) != rd_buf_u64(sp.old_ptr + sp.len - 8)) continue;
+            bool match = true;
+            // Check first 256 bytes and sampled stride across large buffers (or full check for <= 8KB)
+            const uint32_t step = (sp.len > 8192u) ? 16u : 1u;
+            for (uint32_t k = 8; k < sp.len; k += step) {
+                if (bus_debug_read8(0, addr + k) != sp.old_ptr[k]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                for (uint32_t k = 0; k < sp.len; ++k) {
+                    bus_write_u8(addr + k, sp.new_ptr[k]);
+                }
+                ++swapped_count;
+                std::fprintf(stderr, "[ffta2-i18n] Hot-swapped RAM buffer id=%d at 0x%08X (%u bytes)\n",
+                             sp.id, addr, sp.len);
                 break;
             }
         }
-        if (match) {
-            for (size_t k = 0; k < new_idx.size(); ++k) {
-                bus_write_u8(addr + static_cast<uint32_t>(k), new_idx[k]);
-            }
-            std::fprintf(stderr, "[ffta2-i18n] Hot-swapped in-RAM pc.idx at 0x%08X (%zu bytes)\n",
-                         addr, new_idx.size());
-            return;
-        }
     }
+    std::fprintf(stderr, "[ffta2-i18n] Total in-RAM localized buffers hot-swapped: %zu\n", swapped_count);
 }
 
 uint32_t rd_le32(const uint8_t* p) {
@@ -108,25 +167,28 @@ static bool build_patched_rom_for_code(const std::vector<uint8_t>& orig_rom,
                                        const std::string& base_dir,
                                        const std::string& code,
                                        std::vector<uint8_t>& out_rom,
-                                       std::vector<uint8_t>& out_pc_idx) {
+                                       std::vector<uint8_t>& out_pc_idx,
+                                       std::vector<uint8_t>& out_pc_bin,
+                                       std::vector<OpSpan>& out_ops) {
+    out_ops.clear();
+    out_pc_bin.clear();
     if (orig_rom.size() < 0x200) return false;
     const uint32_t fat_off = rd_le32(orig_rom.data() + 0x48);
     const uint32_t fat_size = rd_le32(orig_rom.data() + 0x4C);
     if (fat_off + fat_size > orig_rom.size() || fat_size < 21 * 8) return false;
 
-    if (code == "en") {
-        out_rom = orig_rom;
-        const uint32_t idx_s = rd_le32(orig_rom.data() + fat_off + 20 * 8);
-        const uint32_t idx_e = rd_le32(orig_rom.data() + fat_off + 20 * 8 + 4);
-        if (idx_e > idx_s && idx_e <= orig_rom.size()) {
-            out_pc_idx.assign(orig_rom.begin() + idx_s, orig_rom.begin() + idx_e);
-        }
-        return true;
-    }
-
     const std::string patch_path = base_dir + "/translations/ffta2_" + code + ".ffpatch";
     std::ifstream pf(patch_path, std::ios::binary | std::ios::ate);
     if (!pf.is_open()) {
+        if (code == "en") {
+            out_rom = orig_rom;
+            const uint32_t idx_s = rd_le32(orig_rom.data() + fat_off + 20 * 8);
+            const uint32_t idx_e = rd_le32(orig_rom.data() + fat_off + 20 * 8 + 4);
+            if (idx_e > idx_s && idx_e <= orig_rom.size()) {
+                out_pc_idx.assign(orig_rom.begin() + idx_s, orig_rom.begin() + idx_e);
+            }
+            return true;
+        }
         std::fprintf(stderr, "[ffta2-i18n] Patch not found: %s\n", patch_path.c_str());
         return false;
     }
@@ -159,7 +221,8 @@ static bool build_patched_rom_for_code(const std::vector<uint8_t>& orig_rom,
     if (orig_bin_end > orig_rom.size() || orig_bin_end < orig_bin_start) return false;
     const uint32_t orig_bin_size = orig_bin_end - orig_bin_start;
 
-    std::vector<uint8_t> new_bin(new_bin_size, 0);
+    out_pc_bin.assign(new_bin_size, 0);
+    out_ops.reserve(num_ops);
     for (uint32_t i = 0; i < num_ops; ++i) {
         if (pos >= psize) return false;
         const uint8_t op = pbuf[pos++];
@@ -169,7 +232,8 @@ static bool build_patched_rom_for_code(const std::vector<uint8_t>& orig_rom,
             const uint32_t src_off = rd_le32(pbuf.data() + pos); pos += 4;
             const uint32_t len = rd_le32(pbuf.data() + pos); pos += 4;
             if (dst_off + len > new_bin_size || src_off + len > orig_bin_size) return false;
-            std::memcpy(new_bin.data() + dst_off, orig_rom.data() + orig_bin_start + src_off, len);
+            std::memcpy(out_pc_bin.data() + dst_off, orig_rom.data() + orig_bin_start + src_off, len);
+            out_ops.push_back({dst_off, len});
         } else if (op == 1) {
             if (pos + 12 > psize) return false;
             const uint32_t dst_off = rd_le32(pbuf.data() + pos); pos += 4;
@@ -177,11 +241,12 @@ static bool build_patched_rom_for_code(const std::vector<uint8_t>& orig_rom,
             const uint32_t z_len = rd_le32(pbuf.data() + pos); pos += 4;
             if (pos + z_len > psize || dst_off + raw_len > new_bin_size) return false;
             uLongf out_len = raw_len;
-            if (uncompress(new_bin.data() + dst_off, &out_len, pbuf.data() + pos, z_len) != Z_OK ||
+            if (uncompress(out_pc_bin.data() + dst_off, &out_len, pbuf.data() + pos, z_len) != Z_OK ||
                 out_len != raw_len) {
                 return false;
             }
             pos += z_len;
+            out_ops.push_back({dst_off, raw_len});
         } else {
             return false;
         }
@@ -195,7 +260,7 @@ static bool build_patched_rom_for_code(const std::vector<uint8_t>& orig_rom,
 
     out_rom = orig_rom;
     out_rom.resize(target_rom_size, 0xFFu);
-    std::memcpy(out_rom.data() + new_bin_off, new_bin.data(), new_bin_size);
+    std::memcpy(out_rom.data() + new_bin_off, out_pc_bin.data(), new_bin_size);
     std::memcpy(out_rom.data() + new_idx_off, out_pc_idx.data(), new_idx_size);
 
     wr_le32(out_rom.data() + fat_off + 19 * 8, new_bin_off);
@@ -223,11 +288,15 @@ bool apply_rom_language_patch(std::vector<uint8_t>& rom, const std::string& base
 
     std::vector<uint8_t> patched;
     std::vector<uint8_t> new_idx;
-    if (!build_patched_rom_for_code(g_orig_rom, base_dir, code, patched, new_idx)) {
+    std::vector<uint8_t> new_bin;
+    std::vector<OpSpan>  new_ops;
+    if (!build_patched_rom_for_code(g_orig_rom, base_dir, code, patched, new_idx, new_bin, new_ops)) {
         return false;
     }
     rom = std::move(patched);
     g_active_pc_idx = std::move(new_idx);
+    g_active_pc_bin = std::move(new_bin);
+    g_active_ops = std::move(new_ops);
     return true;
 }
 
@@ -235,14 +304,18 @@ bool hot_swap_rom_language(const std::string& base_dir, const std::string& code)
     if (g_orig_rom.size() < 0x200) return false;
     std::vector<uint8_t> patched;
     std::vector<uint8_t> new_idx;
-    if (!build_patched_rom_for_code(g_orig_rom, base_dir, code, patched, new_idx)) {
+    std::vector<uint8_t> new_bin;
+    std::vector<OpSpan>  new_ops;
+    if (!build_patched_rom_for_code(g_orig_rom, base_dir, code, patched, new_idx, new_bin, new_ops)) {
         return false;
     }
     nds_io_replace_cartridge_bytes(patched.data(), static_cast<uint32_t>(patched.size()));
     if (!g_active_pc_idx.empty() && !new_idx.empty()) {
-        patch_ram_pc_idx(g_active_pc_idx, new_idx);
+        hot_patch_ram_buffers(g_active_pc_idx, new_idx, g_active_pc_bin, g_active_ops, new_bin, new_ops);
     }
     g_active_pc_idx = std::move(new_idx);
+    g_active_pc_bin = std::move(new_bin);
+    g_active_ops = std::move(new_ops);
     return true;
 }
 
