@@ -18,7 +18,7 @@ const UiStrings kStrings[3] = {
     {
         "English",
         "Final Fantasy Tactics Advance 2 PC",
-        "FINAL FANTASY TACTICS ADVANCE 2 PC v1.1.0 — MENU",
+        "FINAL FANTASY TACTICS ADVANCE 2 PC v1.2.0 — MENU",
         "Resume Game",
         "Time Rewind (Last 100s Filmstrip)  [F6]",
         "Cheats (Action Replay DS)  [F5]",
@@ -70,7 +70,7 @@ const UiStrings kStrings[3] = {
     {
         "Русский",
         "Final Fantasy Tactics Advance 2 PC",
-        "FINAL FANTASY TACTICS ADVANCE 2 PC v1.1.0 — МЕНЮ",
+        "FINAL FANTASY TACTICS ADVANCE 2 PC v1.2.0 — МЕНЮ",
         "Продолжить игру",
         "Перемотка времени (Кинолента 100 сек)  [F6]",
         "Читы (Action Replay DS)  [F5]",
@@ -122,7 +122,7 @@ const UiStrings kStrings[3] = {
     {
         "Українська",
         "Final Fantasy Tactics Advance 2 PC",
-        "FINAL FANTASY TACTICS ADVANCE 2 PC v1.1.0 — МЕНЮ",
+        "FINAL FANTASY TACTICS ADVANCE 2 PC v1.2.0 — МЕНЮ",
         "Продовжити гру",
         "Перемотування часу (Кінострічка 100 сек)  [F6]",
         "Чіти (Action Replay DS)  [F5]",

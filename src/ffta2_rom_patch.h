@@ -18,4 +18,8 @@ bool apply_rom_language_patch(std::vector<uint8_t>& rom, const std::string& base
 // on the fly without restarting the game!
 bool hot_swap_rom_language(const std::string& base_dir, const std::string& code);
 
+// After loading a savestate (F2), ensure ARM9 Main RAM's cached pc.idx & buffers match the
+// currently active ROM language (preventing stale pc.idx crashes on cross-language loads).
+void sync_ram_language_after_load();
+
 } // namespace ffta2

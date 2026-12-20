@@ -20,6 +20,8 @@ struct OpSpan {
 };
 
 std::vector<uint8_t> g_orig_rom;
+std::string          g_active_base_dir = ".";
+std::string          g_active_lang_code = "ru";
 std::vector<uint8_t> g_active_pc_idx;
 std::vector<uint8_t> g_active_pc_bin;
 std::vector<OpSpan>  g_active_ops;
@@ -294,6 +296,8 @@ bool apply_rom_language_patch(std::vector<uint8_t>& rom, const std::string& base
         return false;
     }
     rom = std::move(patched);
+    g_active_base_dir = base_dir;
+    g_active_lang_code = code;
     g_active_pc_idx = std::move(new_idx);
     g_active_pc_bin = std::move(new_bin);
     g_active_ops = std::move(new_ops);
@@ -313,10 +317,27 @@ bool hot_swap_rom_language(const std::string& base_dir, const std::string& code)
     if (!g_active_pc_idx.empty() && !new_idx.empty()) {
         hot_patch_ram_buffers(g_active_pc_idx, new_idx, g_active_pc_bin, g_active_ops, new_bin, new_ops);
     }
+    g_active_base_dir = base_dir;
+    g_active_lang_code = code;
     g_active_pc_idx = std::move(new_idx);
     g_active_pc_bin = std::move(new_bin);
     g_active_ops = std::move(new_ops);
     return true;
+}
+
+void sync_ram_language_after_load() {
+    if (g_orig_rom.size() < 0x200 || g_active_pc_idx.empty()) return;
+    static const char* kLangs[3] = {"en", "ru", "uk"};
+    for (const char* other : kLangs) {
+        if (g_active_lang_code == other) continue;
+        std::vector<uint8_t> dummy_rom;
+        std::vector<uint8_t> other_idx;
+        std::vector<uint8_t> other_bin;
+        std::vector<OpSpan>  other_ops;
+        if (build_patched_rom_for_code(g_orig_rom, g_active_base_dir, other, dummy_rom, other_idx, other_bin, other_ops)) {
+            hot_patch_ram_buffers(other_idx, g_active_pc_idx, other_bin, other_ops, g_active_pc_bin, g_active_ops);
+        }
+    }
 }
 
 } // namespace ffta2
