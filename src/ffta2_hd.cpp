@@ -303,7 +303,9 @@ void hd_maybe_render_title_logo(SDL_Renderer* renderer,
     if (!renderer || !g_logo_tex || !top_pixels || !bot_pixels) return;
     if (top_w < 256 || bot_w < 256) return;
 
-    auto px_rgb = [](const uint32_t* buf, int stride, int x, int y, int& r, int& g, int& b) {
+    auto px_rgb = [](const uint32_t* buf, int stride, int x256, int y192, int& r, int& g, int& b) {
+        const int x = std::clamp((x256 * stride) / 256, 0, stride - 1);
+        const int y = std::clamp(y192, 0, 191);
         const uint32_t c = buf[y * stride + x];
         r = static_cast<int>((c >> 16) & 0xFF);
         g = static_cast<int>((c >> 8) & 0xFF);

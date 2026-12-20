@@ -71,6 +71,7 @@ void execute_main_menu_item(int idx, SDL_Renderer* renderer, PcActionResult* res
             const std::string code = lang_code(get_language());
             save_language_code(g_base_dir, code);
             hot_swap_rom_language(g_base_dir, code);
+            rewind_manager().reset();
             pc_show_toast(tr().toast_lang_switched);
             if (res) res->request_lang_reload = true;
             break;
@@ -173,6 +174,7 @@ PcActionResult pc_handle_event(const SDL_Event& ev, SDL_Renderer* renderer, int 
             const std::string code = lang_code(get_language());
             save_language_code(g_base_dir, code);
             hot_swap_rom_language(g_base_dir, code);
+            rewind_manager().reset();
             pc_show_toast(tr().toast_lang_switched);
             res.consumed = true;
             res.request_lang_reload = true;
