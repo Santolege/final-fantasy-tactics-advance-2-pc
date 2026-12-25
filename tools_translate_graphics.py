@@ -164,8 +164,19 @@ def localize_nc_pak(ncs: list, lang: str) -> list:
                            font_path=FONT_BOLD, font_size=9, align="center", y_nudge=-1)
     out[64] = encode_4bpp_grid(out[64], g64)
 
-    # 2. nc_66: "HIGHLIGHTED JOBS CAN EQUIP THIS ITEM." (bottom bar around y=224..240)
+    # 2. nc_66: All 56 unselected/greyed Job Badges + "HIGHLIGHTED JOBS CAN EQUIP THIS ITEM."
     g66 = decode_4bpp_grid(out[66])
+    bg66_pill = g66[4][4]
+    fg66_pill = 7
+    for idx, label in enumerate(jobs):
+        col = idx % 4
+        row = idx // 4
+        x0 = col * 64 + 3
+        y0 = row * 16 + 2
+        x1 = col * 64 + 61
+        y1 = row * 16 + 13
+        draw_label_on_grid(g66, x0, y0, x1, y1, label, fg_idx=fg66_pill, bg_idx=bg66_pill,
+                           font_path=FONT_BOLD, font_size=9, align="center", y_nudge=-1)
     bg66 = g66[224][2]
     fg66 = 1
     for y in range(224, 240):
@@ -1067,6 +1078,127 @@ def localize_bt_status_and_signal(orig_bt: bytes, orig_sig: bytes, lang: str):
                       fg_idx=15, bg_idx=0, outline_idx=14, font_size=7, align="center")
     res_s = _encode_dst_4bpp(out_s, pix_s, ws, hs, gs)
     return res_b, res_s
+
+
+def _render_a3i5_banner(w: int, h: int, text: str,
+                        fill_top: int, fill_bot: int, outline_byte: int, shadow_byte: int,
+                        font_size: int = 16, align: str = "center", y_nudge: int = 0,
+                        x_pad: int = 2) -> bytearray:
+    """Render crisp outlined A3I5 (transparent=0x00) banner text onto a w x h byte buffer."""
+    buf = bytearray(w * h)
+    # Use _draw_a3i5_label's font rendering logic, with 0x00 transparency for .obn sprites
+    f_size = font_size
+    font = None
+    while f_size >= 7:
+        font = ImageFont.truetype(FONT_BOLD, f_size)
+        bbox = ImageDraw.Draw(Image.new("L", (1, 1))).textbbox((0, 0), text, font=font)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        if tw <= w - x_pad * 2 - 4 and th <= h - 4:
+            break
+        f_size -= 1
+
+    tmp = Image.new("L", (w, h), 0)
+    drw = ImageDraw.Draw(tmp)
+    bbox = drw.textbbox((0, 0), text, font=font)
+    tw = bbox[2] - bbox[0]
+    th = bbox[3] - bbox[1]
+    if align == "left":
+        tx = x_pad - bbox[0]
+    elif align == "right":
+        tx = w - x_pad - 2 - tw - bbox[0]
+    else:
+        tx = (w - tw) // 2 - bbox[0]
+    ty = (h - th) // 2 - bbox[1] + y_nudge
+    drw.text((tx, ty), text, font=font, fill=255)
+    tpx = tmp.load()
+
+    mask = [[tpx[x, y] >= 120 for x in range(w)] for y in range(h)]
+    # 1px drop shadow (down-right)
+    if shadow_byte:
+        for y in range(h):
+            for x in range(w):
+                if mask[y][x]:
+                    for dy, dx in ((1, 1), (2, 1), (1, 2)):
+                        ny, nx = y + dy, x + dx
+                        if 0 <= ny < h and 0 <= nx < w:
+                            buf[ny * w + nx] = shadow_byte
+    # 8-connected 1px outline
+    if outline_byte:
+        for y in range(h):
+            for x in range(w):
+                if mask[y][x]:
+                    for dy in (-1, 0, 1):
+                        for dx in (-1, 0, 1):
+                            ny, nx = y + dy, x + dx
+                            if 0 <= ny < h and 0 <= nx < w:
+                                buf[ny * w + nx] = outline_byte
+    # Two-tone vertical gradient fill
+    y_min = min((y for y in range(h) for x in range(w) if mask[y][x]), default=0)
+    y_max = max((y for y in range(h) for x in range(w) if mask[y][x]), default=h - 1)
+    mid_y = (y_min + y_max) // 2
+    for y in range(h):
+        cbyte = fill_top if y <= mid_y else fill_bot
+        for x in range(w):
+            if mask[y][x]:
+                buf[y * w + x] = cbyte
+    return buf
+
+
+def localize_battle_obn(kind: str, orig_data: bytes, lang: str) -> bytes:
+    """Localize FFTA2 battle banner .obn A3I5 sprite sheets (OBJECTIVE, FORBIDDEN, COMMENCE!, GAME OVER, VIOLATION!)."""
+    is_ru = (lang == "ru")
+    out = bytearray(orig_data)
+
+    if kind == "Battle_Start_1":
+        # spr[6] 128x16 @7184: OBJECTIVE -> ЦЕЛЬ / МЕТА (gold fill 0xE3/0xE2, dark brown outline 0xE1, shadow 0xF4)
+        obj_buf = _render_a3i5_banner(
+            128, 16, "ЦЕЛЬ" if is_ru else "МЕТА",
+            fill_top=0xE3, fill_bot=0xE2, outline_byte=0xE1, shadow_byte=0xF4,
+            font_size=10, align="left", y_nudge=2, x_pad=2,
+        )
+        out[7184:7184 + 128 * 16] = obj_buf
+
+        # spr[7] 128x16 @9232: FORBIDDEN -> ЗАПРЕЩЕНО / ЗАБОРОНЕНО (orange fill 0xE6/0xE5, brown outline 0xE9, shadow 0xF4)
+        forb_buf = _render_a3i5_banner(
+            128, 16, "ЗАПРЕЩЕНО" if is_ru else "ЗАБОРОНЕНО",
+            fill_top=0xE6, fill_bot=0xE5, outline_byte=0xE9, shadow_byte=0xF4,
+            font_size=10, align="left", y_nudge=2, x_pad=2,
+        )
+        out[9232:9232 + 128 * 16] = forb_buf
+
+    elif kind == "Battle_Start_2":
+        # spr[0] 128x32 @16 + spr[1] 64x32 @4112 = 192x32: COMMENCE! -> В БОЙ! / У БІЙ!
+        comb = _render_a3i5_banner(
+            192, 32, "В БОЙ!" if is_ru else "У БІЙ!",
+            fill_top=0xFC, fill_bot=0xF5, outline_byte=0xE0, shadow_byte=0xE0,
+            font_size=22, align="center", y_nudge=0, x_pad=4,
+        )
+        for y in range(32):
+            out[16 + y * 128:16 + (y + 1) * 128] = comb[y * 192:y * 192 + 128]
+            out[4112 + y * 64:4112 + (y + 1) * 64] = comb[y * 192 + 128:y * 192 + 192]
+
+    elif kind == "GameOver":
+        # spr[0].p0 128x32 @16 + spr[0].p1 32x32 @4112 = 160x32: GAME OVER -> КОНЕЦ ИГРЫ / КІНЕЦЬ ГРИ
+        comb = _render_a3i5_banner(
+            160, 32, "КОНЕЦ ИГРЫ" if is_ru else "КІНЕЦЬ ГРИ",
+            fill_top=0xFE, fill_bot=0xEC, outline_byte=0xE1, shadow_byte=0xE1,
+            font_size=20, align="center", y_nudge=0, x_pad=4,
+        )
+        for y in range(32):
+            out[16 + y * 128:16 + (y + 1) * 128] = comb[y * 160:y * 160 + 128]
+            out[4112 + y * 32:4112 + (y + 1) * 32] = comb[y * 160 + 128:y * 160 + 160]
+
+    elif kind == "Law_Ihan":
+        # spr[0] 256x32 @16: VIOLATION! -> НАРУШЕНИЕ! / ПОРУШЕННЯ!
+        viol = _render_a3i5_banner(
+            256, 32, "НАРУШЕНИЕ!" if is_ru else "ПОРУШЕННЯ!",
+            fill_top=0xFA, fill_bot=0xF2, outline_byte=0xE6, shadow_byte=0xE0,
+            font_size=22, align="center", y_nudge=0, x_pad=8,
+        )
+        out[16:16 + 256 * 32] = viol
+
+    return bytes(out)
 
 
 if __name__ == "__main__":
