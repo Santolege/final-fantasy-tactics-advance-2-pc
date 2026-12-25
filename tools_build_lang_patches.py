@@ -16,6 +16,7 @@ from tools_translate_graphics import (
     localize_pub_pubmenu_dst, localize_pub_pubmenu_2_dst, localize_hensei_4bit_dst,
     localize_quest_dst, localize_report_dst, localize_auc_foundation_dst,
     localize_bt_status_and_signal, localize_battle_obn, localize_bt_win_gauge,
+    localize_st_00_obn,
 )
 
 ROM_PATH = r"D:\Games\Emu\NDS\Final Fantasy Tactics A2 - Grimoire of the Rift (US).nds"
@@ -470,6 +471,9 @@ def build_ffpatch(rom_path: str, lang: str):
             ("Law_Ihan",       "battle/low/laweff/us/Law_Ihan.obn"),
         ]:
             replacements[obn_path] = localize_battle_obn(obn_kind, arc.get_file(obn_path), lang)
+        replacements["battle/st_num/us/ST_00.obn"] = localize_st_00_obn(
+            arc.get_file("battle/st_num/us/ST_00.obn"), lang
+        )
         print(f"[{lang}] Localized all 17 US DST UI sprite sheets!", flush=True)
 
     # Map replacements to (fid, list_idx_or_None)

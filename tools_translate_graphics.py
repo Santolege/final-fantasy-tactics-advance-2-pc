@@ -1248,6 +1248,112 @@ def localize_bt_win_gauge(orig_data: bytes, lang: str) -> bytes:
     return bytes(out)
 
 
+ST_00_LABELS_RU = {
+    1: "Нокаут", 3: "Мало HP", 4: "Ускорен", 5: "Возрожд.", 6: "Реген",
+    7: "Астра", 8: "Отраж.", 9: "Камень", 10: "Берсерк", 11: "Жаба",
+    12: "Яд", 13: "Слепота", 14: "Невидим.", 15: "Щит", 16: "Фокус",
+    17: "Уклон. 0", 18: "Крит↑", 19: "Прикрыт.", 20: "Защищён", 21: "Рок",
+    22: "Спешка", 23: "Медлен.", 24: "Стоп", 25: "Панцирь", 26: "Защита",
+    27: "Сон", 28: "Немота", 29: "Смятен.", 30: "Чары", 31: "Обездв.",
+    32: "Блок", 33: "Отупен.", 34: "Оплот", 35: "Скор.↓", 36: "Атака↑",
+    37: "Атака↓", 38: "Магия↑", 39: "Магия↓", 40: "Защита↑", 41: "Защита↓",
+    42: "Сопрот.↑", 43: "Сопрот.↓", 46: "Масло", 47: "Стойк.↑", 48: "Стойк.↓",
+    49: "Возгор.", 50: "Шквал", 51: "Нестаб.", 52: "Точность", 53: "Мишень",
+    54: "Метк.↑", 55: "Ход↑", 56: "Заряжен", 57: "Уклон.↑", 58: "Контрат.",
+    59: "Охота", 71: "Околдов.", 72: "Заряд Н.", 73: "Промах!", 74: "Крит!",
+    75: "Очищено!", 76: "Снято!", 81: "Дзинь!", 82: "Дай!", 83: "Ням!",
+}
+
+ST_00_LABELS_UK = {
+    1: "Нокаут", 3: "Мало HP", 4: "Прискор.", 5: "Відродж.", 6: "Реген",
+    7: "Астра", 8: "Відбиття", 9: "Камінь", 10: "Берсерк", 11: "Жаба",
+    12: "Отрута", 13: "Сліпота", 14: "Невидим.", 15: "Щит", 16: "Фокус",
+    17: "Ухил. 0", 18: "Крит↑", 19: "Прикрит.", 20: "Захищен.", 21: "Приреч.",
+    22: "Поспіх", 23: "Сповіл.", 24: "Стоп", 25: "Панцир", 26: "Захист",
+    27: "Сон", 28: "Німота", 29: "Збентеж.", 30: "Чари", 31: "Знерух.",
+    32: "Блок", 33: "Затьмар.", 34: "Оплот", 35: "Швидк.↓", 36: "Атака↑",
+    37: "Атака↓", 38: "Магія↑", 39: "Магія↓", 40: "Захист↑", 41: "Захист↓",
+    42: "Опір↑", 43: "Опір↓", 46: "Олія", 47: "Стійк.↑", 48: "Стійк.↓",
+    49: "Займан.", 50: "Шквал", 51: "Нестаб.", 52: "Точність", 53: "Мішень",
+    54: "Влучн.↑", 55: "Хід↑", 56: "Зарядж.", 57: "Ухил.↑", 58: "Контрат.",
+    59: "Полюван.", 71: "Зачаров.", 72: "Заряд Н.", 73: "Промах!", 74: "Крит!",
+    75: "Очищено!", 76: "Знято!", 81: "Дзінь!", 82: "Дай!", 83: "Ням!",
+}
+
+
+def localize_st_00_obn(orig_data: bytes, lang: str) -> bytes:
+    """Localize battle/st_num/us/ST_00.obn (2bpp 64x16 floating battle status & effect popups)."""
+    labels = ST_00_LABELS_RU if lang == "ru" else ST_00_LABELS_UK
+    out = bytearray(orig_data)
+    w, h = 64, 16
+    bold_ids = {73, 74, 75, 76, 81, 82, 83}
+
+    for idx, raw_text in labels.items():
+        arrow = None
+        text = raw_text
+        if raw_text.endswith("↑") or raw_text.endswith("↓"):
+            arrow = raw_text[-1]
+            text = raw_text[:-1]
+        arrow_w = 7 if arrow else 0
+
+        base_size = 11 if idx in bold_ids else 10
+        f_size = base_size
+        font = None
+        while f_size >= 8:
+            font = ImageFont.truetype(FONT_BOLD, f_size)
+            bbox = ImageDraw.Draw(Image.new("L", (1, 1))).textbbox((0, 0), text, font=font)
+            if (bbox[2] - bbox[0]) + arrow_w <= w - 4 and (bbox[3] - bbox[1]) <= h - 2:
+                break
+            f_size -= 1
+
+        tmp = Image.new("L", (w, h), 0)
+        drw = ImageDraw.Draw(tmp)
+        bbox = drw.textbbox((0, 0), text, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        total_w = tw + arrow_w
+        start_x = (w - total_w) // 2
+        tx = start_x - bbox[0]
+        ty = (h - th) // 2 - bbox[1]
+        drw.text((tx, ty), text, font=font, fill=255)
+        tpx = tmp.load()
+
+        mask = [[tpx[x, y] >= 95 for x in range(w)] for y in range(h)]
+        # Draw crisp 5x7 pixel-art arrow if present
+        if arrow:
+            ax = start_x + tw + 2
+            ay = (h - 7) // 2
+            up_pts = [(2,0), (1,1),(2,1),(3,1), (0,2),(2,2),(4,2), (2,3),(2,4),(2,5),(2,6)]
+            dn_pts = [(2,0),(2,1),(2,2),(2,3), (0,4),(2,4),(4,4), (1,5),(2,5),(3,5), (2,6)]
+            for dx, dy in (up_pts if arrow == "↑" else dn_pts):
+                if 0 <= ax + dx < w and 0 <= ay + dy < h:
+                    mask[ay + dy][ax + dx] = True
+
+        grid = [[0] * w for _ in range(h)]
+        # 8-connected 1px black outline (index 1)
+        for y in range(h):
+            for x in range(w):
+                if mask[y][x]:
+                    for dy in (-1, 0, 1):
+                        for dx in (-1, 0, 1):
+                            ny, nx = y + dy, x + dx
+                            if 0 <= ny < h and 0 <= nx < w:
+                                grid[ny][nx] = 1
+        # Crisp white fill (index 3)
+        for y in range(h):
+            for x in range(w):
+                if mask[y][x]:
+                    grid[y][x] = 3
+
+        # Pack 64x16 2bpp (256 bytes) at offset 16 + idx * 256
+        off = 16 + idx * 256
+        for y in range(h):
+            for x in range(0, w, 4):
+                b = (grid[y][x] & 3) | ((grid[y][x + 1] & 3) << 2) | ((grid[y][x + 2] & 3) << 4) | ((grid[y][x + 3] & 3) << 6)
+                out[off + (y * w + x) // 4] = b
+
+    return bytes(out)
+
+
 if __name__ == "__main__":
     import ndspy.rom
     rom = ndspy.rom.NintendoDSRom.fromFile(r"D:\Games\Emu\NDS\Final Fantasy Tactics A2 - Grimoire of the Rift (US).nds")
