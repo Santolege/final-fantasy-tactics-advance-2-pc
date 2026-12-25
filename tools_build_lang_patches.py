@@ -15,7 +15,7 @@ from tools_translate_graphics import (
     localize_win_title_dst, localize_save_load_dst, localize_shop_menu_dst,
     localize_pub_pubmenu_dst, localize_pub_pubmenu_2_dst, localize_hensei_4bit_dst,
     localize_quest_dst, localize_report_dst, localize_auc_foundation_dst,
-    localize_bt_status_and_signal, localize_battle_obn,
+    localize_bt_status_and_signal, localize_battle_obn, localize_bt_win_gauge,
 )
 
 ROM_PATH = r"D:\Games\Emu\NDS\Final Fantasy Tactics A2 - Grimoire of the Rift (US).nds"
@@ -458,6 +458,9 @@ def build_ffpatch(rom_path: str, lang: str):
         )
         replacements["menu/dst_bin/us/bt_battle_status_dst.bin"] = bt_st
         replacements["menu/dst_bin/us/com_signal_dst.bin"] = com_sg
+        replacements["menu/dst_bin/us/bt_win_gauge_dst.bin"] = localize_bt_win_gauge(
+            arc.get_file("menu/dst_bin/us/bt_win_gauge_dst.bin"), lang
+        )
 
         # 4. Battle Banner .obn Graphics (OBJECTIVE, FORBIDDEN, COMMENCE!, GAME OVER, VIOLATION!)
         for obn_kind, obn_path in [

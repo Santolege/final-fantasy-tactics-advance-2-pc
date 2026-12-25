@@ -228,6 +228,28 @@ def localize_nc_pak(ncs: list, lang: str) -> list:
         ly = 106 + i * 16
         draw_label_on_grid(g12, 24, ly, 102, ly + 13, lbl, fg_idx=left_fg, bg_idx=left_bg,
                            font_size=8, align="left")
+    # Auction countdown bars (preserve decorative background stripe & dynamic number slots!)
+    def _erase_indices(grid, x0, y0, x1, y1, bad_set):
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                if grid[y][x] in bad_set:
+                    # Copy from nearest clean pixel above/below on the same column
+                    rep = None
+                    for d in range(1, 12):
+                        if y - d >= 0 and grid[y - d][x] not in bad_set:
+                            rep = grid[y - d][x]; break
+                        if y + d < len(grid) and grid[y + d][x] not in bad_set:
+                            rep = grid[y + d][x]; break
+                    grid[y][x] = rep if rep is not None else 10
+    _erase_indices(g12, 44, 193, 114, 203, {3, 14})
+    _erase_indices(g12, 130, 193, 170, 203, {3, 14})
+    _erase_indices(g12, 62, 208, 178, 219, {3, 14})
+    draw_label_on_grid(g12, 44, 193, 114, 203, "Конец через" if is_ru else "Кінець за",
+                       fg_idx=14, bg_idx=None, outline_idx=3, font_size=8, align="right")
+    draw_label_on_grid(g12, 132, 193, 168, 203, "дн.",
+                       fg_idx=14, bg_idx=None, outline_idx=3, font_size=8, align="left")
+    draw_label_on_grid(g12, 64, 208, 178, 219, "дн. до нов. аукциона." if is_ru else "дн. до нов. аукціону.",
+                       fg_idx=14, bg_idx=None, outline_idx=3, font_size=8, align="left")
     out[12] = encode_4bpp_grid(out[12], g12)
 
     # 5. nc_38: Character Status labels (Lv., EXP., ITEM, Move..Resistance)
@@ -258,6 +280,14 @@ def localize_nc_pak(ncs: list, lang: str) -> list:
                        fg_idx=g79[154][132], bg_idx=0, font_size=8, align="left")
     draw_label_on_grid(g79, 194, 148, 244, 160, "ЧЕМП." if is_ru else "ЧЕМП.",
                        fg_idx=g79[154][200], bg_idx=0, font_size=8, align="left")
+    # PASS button (x=60..84, y=56..68) & START button (x=206..244, y=42..54)
+    for y in range(56, 68):
+        for x in range(60, 84):
+            g79[y][x] = 13 if 62 <= x <= 81 else 1
+    draw_label_on_grid(g79, 60, 56, 84, 68, "ПАС",
+                       fg_idx=10, bg_idx=None, outline_idx=2, font_size=8, align="center")
+    draw_label_on_grid(g79, 206, 42, 244, 54, "СТАРТ",
+                       fg_idx=10, bg_idx=11, outline_idx=2, font_size=8, align="center")
     out[79] = encode_4bpp_grid(out[79], g79)
 
     return out
@@ -1198,6 +1228,23 @@ def localize_battle_obn(kind: str, orig_data: bytes, lang: str) -> bytes:
         )
         out[16:16 + 256 * 32] = viol
 
+    return bytes(out)
+
+
+def localize_bt_win_gauge(orig_data: bytes, lang: str) -> bytes:
+    """Localize menu/dst_bin/us/bt_win_gauge_dst.bin (HIT -> ШАНС on rect[4]: 0,99,56,18 A3I5)."""
+    h0, w, h, nf = struct.unpack_from("<HHHH", orig_data, 0)
+    nrect = nf >> 8
+    pix_off = 8 + nrect * 8
+    out = bytearray(orig_data)
+    # Render "ШАНС" with dark navy fill (0xE8) and neon-green outline (0xFE) matching original HIT style
+    buf = _render_a3i5_banner(
+        56, 18, "ШАНС",
+        fill_top=0xE8, fill_bot=0xF2, outline_byte=0xFE, shadow_byte=0x00,
+        font_size=12, align="right", y_nudge=0, x_pad=2,
+    )
+    for y in range(18):
+        out[pix_off + (99 + y) * w:pix_off + (99 + y) * w + 56] = buf[y * 56:(y + 1) * 56]
     return bytes(out)
 
 
